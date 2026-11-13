@@ -3,7 +3,9 @@
 // Temporary. On OVH, 2026-11-13, every IPv4 connect to Exchange Online's front ends timed out past
 // OVH's edge while IPv6 answered (ovh's peer record 600f4a54), and Node's address walk ends on IPv4
 // when IPv6 is slow, so connects hung to their timeout. chief-assistant decided the pin (CA-A-0493,
-// R-3862). It comes out when ovh reports IPv4 back: set PIN to false.
+// R-3862). The cause turned out to be Microsoft's worldwide Exchange Online outage, incident
+// EX1550543 (chief-assistant 0b653481, R-3863). The pin stays until Microsoft reports it resolved
+// and a fetch passes on IPv4, then comes out: set PIN to false.
 //
 // Used by: imap-client.js (IMAP in withClient, SMTP's route in sendEmail) and mail-assistant's
 // bin/lib/fetch.mjs (the mail archive's fetch).
