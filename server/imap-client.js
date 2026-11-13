@@ -6,6 +6,13 @@ import { createWriteStream, mkdirSync } from 'fs';
 import path from 'path';
 import { Ms365Auth, isOAuthAccount, SMTP_SCOPES, GRAPH_SCOPES } from './ms365-auth.js';
 import { CredentialVault } from './vault.js';
+import {
+  overIpv6,
+  imapRetryable,
+  smtpRetryable,
+  imapRouteOptions,
+  smtpRouteOptions,
+} from './m365-ipv6.js';
 
 // Abort the connection if greeting + login don't complete within this window.
 const DEFAULT_LOGIN_TIMEOUT_MS = 20000;
@@ -133,6 +140,27 @@ export class ImapManager {
 
   async withClient(account, fn) {
     const auth = await this.buildAuth(account);
+    // Microsoft 365 goes over IPv6 for now, a different address each try (m365-ipv6.js).
+    const client = await overIpv6(
+      account.host,
+      (route) => this._connectImap(account, auth, route),
+      { retryable: imapRetryable, ...this._dns() }
+    );
+
+    try {
+      return await fn(client);
+    } finally {
+      try { await client.logout(); } catch (_) { /* ignore logout errors */ }
+    }
+  }
+
+  // m365-ipv6.test.mjs sets this.resolve6 to answer without DNS; nothing else does.
+  _dns() {
+    return this.resolve6 ? { resolve6: this.resolve6 } : {};
+  }
+
+  // One connect and authentication over one route; the caller logs out.
+  async _connectImap(account, auth, route) {
     const client = new ImapFlow({
       host: account.host,
       port: account.port || 993,
@@ -142,6 +170,7 @@ export class ImapManager {
       // Increase timeouts for slow servers
       socketTimeout: 30000,
       greetingTimeout: 15000,
+      ...imapRouteOptions(route),
     });
 
     // Time out the connection if login (greeting + authentication) takes too long.
@@ -155,15 +184,13 @@ export class ImapManager {
     });
     try {
       await Promise.race([client.connect(), timeout]);
+    } catch (e) {
+      try { client.close(); } catch (_) { /* already closed */ }
+      throw e;
     } finally {
       clearTimeout(timer);
     }
-
-    try {
-      return await fn(client);
-    } finally {
-      try { await client.logout(); } catch (_) { /* ignore logout errors */ }
-    }
+    return client;
   }
 
   async listFolders(accountName) {
@@ -774,21 +801,32 @@ export class ImapManager {
 
   // Resolve SMTP connection settings + auth for an account. M365/OAuth2 accounts
   // use XOAUTH2 with an SMTP-scoped token; password accounts use SMTP AUTH.
-  async _smtpTransport(account) {
+  // The SMTP host an account sends through.
+  _smtpHost(account) {
+    // Default the SMTP host to the IMAP host; most providers share it. Override
+    // with smtpHost/smtpPort/smtpSecure in accounts.json if they differ.
+    return account.smtpHost || (isOAuthAccount(account) ? 'smtp.office365.com' : account.host);
+  }
+
+  // route, from m365-ipv6.js, may replace the host with one IPv6 address.
+  async _smtpTransport(account, route = {}) {
     // Bound every phase so a wrong host/port fails fast instead of hanging.
     const timeouts = {
       connectionTimeout: 20000,
       greetingTimeout: 15000,
       socketTimeout: 30000,
     };
+    const host = this._smtpHost(account);
+    const routed = route.host ? smtpRouteOptions(route) : {};
     if (isOAuthAccount(account)) {
       const accessToken = await this.ms365.getAccessToken(account, SMTP_SCOPES);
       return nodemailer.createTransport({
-        host: account.smtpHost || 'smtp.office365.com',
+        host,
         port: account.smtpPort || 587,
         secure: account.smtpSecure ?? false, // STARTTLS on 587
         auth: { type: 'OAuth2', user: account.user, accessToken },
         ...timeouts,
+        ...routed,
       });
     }
     const pass = account.pass || this.vault.get(account.name);
@@ -797,15 +835,14 @@ export class ImapManager {
         `No password for "${account.name}" to authenticate SMTP. Store one with set_credential.`
       );
     }
-    // Default the SMTP host to the IMAP host; most providers share it. Override
-    // with smtpHost/smtpPort/smtpSecure in accounts.json if they differ.
     const port = account.smtpPort || 587;
     return nodemailer.createTransport({
-      host: account.smtpHost || account.host,
+      host,
       port,
       secure: account.smtpSecure ?? port === 465,
       auth: { user: account.user, pass },
       ...timeouts,
+      ...routed,
     });
   }
 
@@ -817,7 +854,23 @@ export class ImapManager {
 
     const { raw, envelope, subject } = await this._composeMessage(account, opts);
 
-    const transport = await this._smtpTransport(account);
+    // Microsoft 365 goes over IPv6 for now (m365-ipv6.js): the tries only verify a
+    // route, and the message is then sent once over the route that answered.
+    const route = await overIpv6(
+      this._smtpHost(account),
+      async (r) => {
+        if (!r.family) return r;
+        const probe = await this._smtpTransport(account, r);
+        try {
+          await probe.verify();
+        } finally {
+          probe.close();
+        }
+        return r;
+      },
+      { retryable: smtpRetryable, ...this._dns() }
+    );
+    const transport = await this._smtpTransport(account, route);
     let info;
     try {
       info = await transport.sendMail({ envelope, raw });
