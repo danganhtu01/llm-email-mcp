@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync, existsSync, copyFileSync, statSync } from 
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { ImapManager } from './imap-client.js';
-import { Ms365Auth, isOAuthAccount, loginEntry, loginInstructions, GRAPH_LOGIN_SCOPES } from './ms365-auth.js';
+import { Ms365Auth, isOAuthAccount, loginEntry, loginInstructions, graphMailboxRefusal, GRAPH_LOGIN_SCOPES } from './ms365-auth.js';
 import { CredentialVault } from './vault.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -864,6 +864,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       case 'ms365_login_graph': {
         const account = manager.getAccount(args.account);
+        // No Graph consent for an account whose sign-in address is not its mailbox: mark_read_graph refuses it, so the consent
+        // would grant what nothing can use. Refused before any device-login or network call (ML-033 Low cc).
+        const refusal = graphMailboxRefusal(account, 'ms365_login_graph');
+        if (refusal) throw new Error(refusal);
         const info = await ms365.beginDeviceLogin(account, GRAPH_LOGIN_SCOPES);
         result = {
           status: 'awaiting_user',
