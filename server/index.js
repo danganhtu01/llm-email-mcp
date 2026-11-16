@@ -11,6 +11,7 @@ import { fileURLToPath } from 'url';
 import { ImapManager } from './imap-client.js';
 import { Ms365Auth, isOAuthAccount, loginEntry, loginInstructions, graphMailboxRefusal, GRAPH_LOGIN_SCOPES } from './ms365-auth.js';
 import { CredentialVault } from './vault.js';
+import { httpStartRefusal, httpGate } from './http-guard.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -941,6 +942,14 @@ if (httpPort) {
   const allowedToken = process.env.MCP_HTTP_TOKEN || '';
   const allowedOrigin = process.env.MCP_HTTP_ALLOW_ORIGIN || '';
 
+  // A host that is not loopback with no token does not start (ML-036): it would serve every tool to the network. The decision is
+  // httpStartRefusal's (http-guard.js); exit 1 with its text on stderr.
+  const startRefusal = httpStartRefusal(host, allowedToken);
+  if (startRefusal) {
+    process.stderr.write(`[claude-email] ${startRefusal}\n`);
+    process.exit(1);
+  }
+
   const httpServer = createHttpServer(async (req, res) => {
     if (allowedOrigin) {
       res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
@@ -952,30 +961,21 @@ if (httpPort) {
       );
       res.setHeader('Access-Control-Expose-Headers', 'mcp-session-id');
     }
-    if (req.method === 'OPTIONS') {
-      res.writeHead(allowedOrigin ? 204 : 403);
-      res.end();
-      return;
-    }
-
-    if (allowedToken) {
-      const auth = req.headers['authorization'] || '';
-      if (auth !== `Bearer ${allowedToken}`) {
-        res.writeHead(401, { 'content-type': 'application/json' });
-        res.end(
-          JSON.stringify({ jsonrpc: '2.0', error: { code: -32001, message: 'Unauthorized' }, id: null })
-        );
+    try {
+      // What is answered before the MCP transport sees the request: OPTIONS (403 unless CORS is on), the bearer check (401) and
+      // the path (404), in that order. The decision is httpGate's (http-guard.js; http-guard.test.mjs).
+      const early = httpGate(
+        { method: req.method, authorization: req.headers['authorization'], url: req.url, hostHeader: req.headers.host },
+        { allowedToken, allowedOrigin, mcpPath, host }
+      );
+      if (early && early.body) {
+        res.writeHead(early.status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(early.body));
         return;
       }
-    }
-
-    try {
-      const url = new URL(req.url, `http://${req.headers.host || host}`);
-      if (url.pathname !== mcpPath) {
-        res.writeHead(404, { 'content-type': 'application/json' });
-        res.end(
-          JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: 'Not found' }, id: null })
-        );
+      if (early) {
+        res.writeHead(early.status);
+        res.end();
         return;
       }
 

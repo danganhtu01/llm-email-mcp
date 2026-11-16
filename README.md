@@ -19,6 +19,7 @@ standard IMAP server.
 | [`server/m365-ipv6.test.mjs`](server/m365-ipv6.test.mjs) | Tests of the IPv6 pin, no network: `cd server && node --test m365-ipv6.test.mjs` |
 | [`server/ms365-auth.test.mjs`](server/ms365-auth.test.mjs) | Tests of the per-account `signInUser` (the cached sign-in is found by it, not by `user`; a padded value is trimmed, a blank one not set; `login_accounts` lists it; `ms365_login_graph` is refused for an account that signs in as another address than its mailbox), stand-in cache, no network: `cd server && node --test ms365-auth.test.mjs` |
 | [`server/imap-client.test.mjs`](server/imap-client.test.mjs) | Tests that `mark_read_graph` is refused for an account whose `signInUser` is not its `user`, before any token or network call, stand-ins only: `cd server && node --test imap-client.test.mjs` |
+| [`server/vault.test.mjs`](server/vault.test.mjs), [`server/http-guard.test.mjs`](server/http-guard.test.mjs), [`server/ms365-auth-failure.test.mjs`](server/ms365-auth-failure.test.mjs), [`server/imap-guards.test.mjs`](server/imap-guards.test.mjs) | Tests of the vault (`lookup`, with a stand-in keyring Entry), the HTTP refusals ([`server/http-guard.js`](server/http-guard.js): no start off loopback without a token, 401, 403, 404), the token cache and a refused refresh, and the credential, delete, move and flag refusals; stand-ins only, no network (they import [`server/test-env.mjs`](server/test-env.mjs) first, which is not a test) |
 | [`docker/test-node.Dockerfile`](docker/test-node.Dockerfile) | Runs every `server/*.test.mjs` node test file in an image build on corsair, as a non-root user, the report kept in the image (its header has the command) |
 | [`server/package.json`](server/package.json), [`server/package-lock.json`](server/package-lock.json) | Node dependencies |
 | [`skills/email-report/SKILL.md`](skills/email-report/SKILL.md), [`skills/reply-suggestion/SKILL.md`](skills/reply-suggestion/SKILL.md), [`skills/email-reminders/SKILL.md`](skills/email-reminders/SKILL.md) | The plugin's skills (§ Skills) |
@@ -127,7 +128,7 @@ MCP_HTTP_PORT=3939 node server/index.js
 | Env var | Default | Purpose |
 |---|---|---|
 | `MCP_HTTP_PORT` | *(unset → stdio)* | Port to listen on. Setting it enables HTTP mode. |
-| `MCP_HTTP_HOST` | `127.0.0.1` | Bind address. Keep it loopback. |
+| `MCP_HTTP_HOST` | `127.0.0.1` | Bind address. Keep it loopback: a host that is not loopback with no `MCP_HTTP_TOKEN` is refused at start (exit 1). |
 | `MCP_HTTP_PATH` | `/mcp` | URL path for the MCP endpoint. |
 | `MCP_HTTP_TOKEN` | *(none)* | If set, every request must send `Authorization: Bearer <token>`. |
 | `MCP_HTTP_ALLOW_ORIGIN` | *(none → CORS off)* | Set to a specific origin to enable CORS for it. |
@@ -389,6 +390,12 @@ need no password at all.)
 
 The keyring service name defaults to `imap-mail`; override with the
 `IMAP_VAULT_SERVICE` env var.
+
+`CredentialVault.lookup(account)` (server/vault.js) tells a keyring that holds no
+password from one that could not answer: it never throws and returns exactly one
+of `{ state: 'present' }`, `{ state: 'absent' }` or `{ state: 'error', code }`
+(the error's code or name, never its message), never the secret. `get` and `has`
+still read every keyring error as no password.
 
 ---
 
