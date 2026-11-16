@@ -1,4 +1,4 @@
-// test-env.mjs — imported FIRST by the ML-036 test files (vault, http-guard, ms365-auth-failure, imap-guards), so that it runs before
+// test-env.mjs — imported FIRST by the ML-036 test files (vault, http-guard, ms365-auth-failure, imap-guards, keyring-guard), so that it runs before
 // any module that reads the environment. Not a test itself: the Dockerfile's glob is '*.test.mjs'.
 //
 // It points HOME, the vault service, the accounts file and the token cache at throwaway names, removes the variables that would
