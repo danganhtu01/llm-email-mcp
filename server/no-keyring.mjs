@@ -5,8 +5,11 @@
 // its own assertions or guards do, can open a real keyring Entry, or even load the native binding.
 //
 // How: Node caches a CommonJS module under its resolved file name, and vault.js's `import { Entry } from '@napi-rs/keyring'` is
-// served from that cache. This file puts a module of its own in the cache under the package's file name before vault.js is
-// evaluated, so the package's index.js, which loads the native binding, never runs.
+// served from that cache. While it links the import graph, before this file runs, Node has already put a not-yet-loaded module
+// for the package in the cache (found on corsair, 2026-11-16: the cache entry exists, with loaded false, by the time this file
+// evaluates). This file marks that module loaded and gives it exports of its own before vault.js is evaluated, so the package's
+// index.js, which loads the native binding, never runs. If the cache holds a module that is already loaded, the real one got in
+// first and this file throws.
 //
 // Every refused call is thrown and also recorded in keyringAttempts (service and account names only, never a password), because
 // vault.js's get, has, lookup and delete catch what an Entry throws: the throw alone would be invisible to a test. A file that
@@ -29,10 +32,11 @@ export class RefusedEntry {
 
 const require = createRequire(import.meta.url);
 const file = require.resolve('@napi-rs/keyring');
-if (require.cache[file] !== undefined) {
+const cached = require.cache[file];
+if (cached?.loaded) {
   throw new Error('no-keyring: the real @napi-rs/keyring was loaded before the guard; import no-keyring.mjs or test-env.mjs first');
 }
-const standIn = new Module(file);
+const standIn = cached ?? new Module(file);
 standIn.filename = file;
 standIn.loaded = true;
 standIn.exports = {
