@@ -85,6 +85,14 @@ function oauthConfig(account) {
   return { clientId, tenantId };
 }
 
+// The username the account's sign-in is cached under. It is `user` unless the account names another in the optional `signInUser` (a
+// non-empty string): a mailbox reached by an alias or a shared-mailbox address is signed in with the owner's own identity, and the
+// cache holds it under that name, so `user` never finds it. Only the lookup in the token cache goes by this; IMAP and SMTP keep
+// logging in to the mailbox as `user`. An account without the field behaves exactly as before. (mail-assistant ML-033 item i.)
+export function signInUserOf(account) {
+  return typeof account.signInUser === 'string' && account.signInUser !== '' ? account.signInUser : account.user;
+}
+
 export class Ms365AuthRequiredError extends Error {
   constructor(accountName) {
     super(
@@ -158,7 +166,7 @@ export class Ms365Auth {
   // Ms365AuthRequiredError if the user hasn't completed the device-code login yet.
   async getAccessToken(account, scopes = IMAP_SCOPES) {
     const app = this._getApp(account);
-    const cached = await this._findCachedAccount(app, account.user);
+    const cached = await this._findCachedAccount(app, signInUserOf(account));
     if (!cached) throw new Ms365AuthRequiredError(account.name);
     try {
       const result = await app.acquireTokenSilent({
@@ -197,7 +205,7 @@ export class Ms365Auth {
         deviceCodeCallback: (resp) => {
           resolveCode({
             account: account.name,
-            user: account.user,
+            user: signInUserOf(account),
             userCode: resp.userCode,
             verificationUri: resp.verificationUri,
             expiresInSeconds: resp.expiresIn,

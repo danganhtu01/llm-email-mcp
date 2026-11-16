@@ -12,6 +12,9 @@ start-http-server.vbs
 *token-cache*.json
 .imap-mail/
 
+# Claude Code's working folder (its worktrees and local settings)
+.claude/
+
 # Logs and OS cruft
 *.log
 .DS_Store
