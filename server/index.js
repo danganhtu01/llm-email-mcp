@@ -425,7 +425,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'send_email',
       description:
-        'Send a new email, reply, or forward via SMTP. Microsoft 365 accounts use the cached OAuth2 token (SMTP.Send scope — re-run login_accounts once after updating to grant it); password accounts use SMTP AUTH (set smtpHost/smtpPort in accounts.json if they differ from the IMAP host). Set reply_to_uid to thread a reply (adds In-Reply-To/References and quotes the original), or forward_uid to forward the original as a .eml attachment. A copy is saved to the Sent folder by default.',
+        'Send a new email, reply, or forward via SMTP. Microsoft 365 accounts use the cached OAuth2 token (SMTP.Send scope — an account signed in before SMTP.Send was added needs ms365_login to grant it, since login_accounts skips an account whose IMAP token still refreshes and asks for no new consent); password accounts use SMTP AUTH (set smtpHost/smtpPort in accounts.json if they differ from the IMAP host). Set reply_to_uid to thread a reply (adds In-Reply-To/References and quotes the original), or forward_uid to forward the original as a .eml attachment. A copy is saved to the Sent folder by default.',
       inputSchema: {
         type: 'object',
         required: ['account', 'to'],
