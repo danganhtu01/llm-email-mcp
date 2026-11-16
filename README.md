@@ -50,12 +50,18 @@ credential storage).
 
 ### 2. Create your accounts config
 
-**You don't have to create this file by hand.** The first time the MCP server
-starts, if `accounts.json` is missing it is automatically created next to the
-plugin (from `accounts.example.json`) — this is your local, git-ignored
-credentials file where you enter non-SSO IMAP passwords. Just edit it.
+**Whether the file is created for you depends on how the server starts.** The
+plugin's `.mcp.json` always sets `IMAP_ACCOUNTS_FILE` to
+`${CLAUDE_PLUGIN_ROOT}/accounts.json`, and while that variable is set the server
+never creates the file (`server/index.js`, `usingExplicitAccountsFile`): a
+missing file means no accounts yet, the tools say so, and `add_account` writes
+it. So after a plugin install, create it yourself (below). Only a server started
+with `IMAP_ACCOUNTS_FILE` unset, such as the `claude mcp add` connector, creates
+`accounts.json` next to the plugin from `accounts.example.json` on its first
+start — your local, git-ignored credentials file where you enter non-SSO IMAP
+passwords. Just edit it.
 
-To set it up manually instead:
+To create it yourself:
 
 ```bash
 cp accounts.example.json accounts.json
@@ -272,10 +278,14 @@ Sending uses SMTP, which is separate from the IMAP read path:
 
 - **Microsoft 365 (OAuth2):** sending needs the `SMTP.Send` scope in addition to
   `IMAP.AccessAsUser.All`. Both live on the same `outlook.office365.com` resource,
-  so a single sign-in consents to both. **Existing users must re-run
-  `login_accounts` once** after this update so the cached token gains `SMTP.Send`
-  — until then `send_email` returns a "not signed in" error. (Also add the
-  delegated **SMTP.Send** permission to your Azure app registration alongside
+  so a new sign-in asks for both (`LOGIN_SCOPES` in `server/ms365-auth.js`).
+  **`login_accounts` does not ask again for an account that was signed in before
+  `SMTP.Send` was added:** it skips any account whose IMAP token still refreshes
+  silently (`already_signed_in`), so it requests no new consent. `send_email` asks
+  for an `SMTP.Send` token from the cached sign-in and, if that fails, returns the
+  "not signed in" error. For such an account run `ms365_login`, which always
+  starts a new device-code sign-in for both scopes. (Also add the delegated
+  **SMTP.Send** permission to your Azure app registration alongside
   IMAP.AccessAsUser.All.) SMTP host defaults to `smtp.office365.com:587` (STARTTLS).
 - **Password / plain IMAP accounts:** SMTP host defaults to the account's IMAP
   `host`. If your provider's SMTP host or port differ, add `smtpHost`, `smtpPort`
