@@ -11,6 +11,7 @@ import { TEST_SERVICE, TEST_SERVICE_PREFIX, keyringAttempts, RefusedEntry } from
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Entry } from '@napi-rs/keyring';
@@ -105,6 +106,36 @@ test('a test file that loads vault.js, imap-client.js or index.js imports test-e
   }
   assert.ok(loading >= 3, `only ${loading} test files load one of those modules`);
   assert.deepEqual(late, []);
+});
+
+// A child process that imports the guard, checks the keyring module it sees is the refusing one (exit 3 if not, before it builds
+// anything), then builds an Entry as a test file that forgot to inject one would, and ends. It is given only PATH, HOME and the
+// test variables, and no session bus.
+function runProbe(body) {
+  const code = [
+    "import { RefusedEntry, keyringAttempts } from './no-keyring.mjs';",
+    "import { Entry } from '@napi-rs/keyring';",
+    'if (Entry !== RefusedEntry) process.exit(3);',
+    body,
+  ].join('\n');
+  return spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+    cwd: here,
+    env: { PATH: process.env.PATH, HOME: process.env.HOME, IMAP_VAULT_SERVICE: TEST_SERVICE },
+    encoding: 'utf8',
+    timeout: 30000,
+  });
+}
+
+test('a test file that leaves a refused keyring call behind fails at exit, with the call named on stderr, and one that made none exits 0', () => {
+  const service = `${TEST_SERVICE_PREFIX}probe`;
+  const made = runProbe(`try { new Entry('${service}', 'Acct'); } catch (e) { if (e.code !== 'TestKeyringRefused') process.exit(4); }\nif (keyringAttempts.length !== 1) process.exit(5);`);
+  assert.equal(made.error, undefined);
+  assert.equal(made.status, 1, `stderr: ${made.stderr}`);
+  assert.match(made.stderr, new RegExp(`no-keyring: 1 call\\(s\\) of a test reached the real keyring, the first: Entry\\(${service}, Acct\\)`));
+  const none = runProbe('if (keyringAttempts.length !== 0) process.exit(5);');
+  assert.equal(none.error, undefined);
+  assert.equal(none.status, 0, `stderr: ${none.stderr}`);
+  assert.doesNotMatch(none.stderr, /no-keyring:/);
 });
 
 test('nothing in this file reached the real keyring beyond what the two guard tests above provoked and cleared', () => {
