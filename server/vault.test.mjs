@@ -3,13 +3,19 @@
 //
 // Run from server/: node --test vault.test.mjs
 // Nothing here reaches a keyring, a bus, the network or a credential: every vault is built over a stand-in Entry class that the test
-// passes in, never the real @napi-rs/keyring Entry, and test-env.mjs (imported first) names a test-only service.
-import { TEST_SERVICE } from './test-env.mjs';
+// passes in, never the real @napi-rs/keyring Entry, and test-env.mjs (imported first) names a test-only service and stands a
+// refusing module in for the keyring (no-keyring.mjs), so that a vault built without an Entry would be refused and recorded. The last
+// two tests check that no vault here reached it and that every service name a vault here used starts with the test-only prefix.
+import { TEST_SERVICE, TEST_SERVICE_PREFIX, keyringAttempts } from './test-env.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CredentialVault } from './vault.js';
 
 const SECRET = 'placeholder-secret-sentinel-4821';
+const SVC = `${TEST_SERVICE_PREFIX}svc`;
+const ANOTHER = `${TEST_SERVICE_PREFIX}another`;
+// Every service name a stand-in Entry was built with, over the whole file.
+const servicesSeen = [];
 
 // A stand-in Entry class. `on` maps an operation (new, set, get, delete) to what it does: a function called with the arguments of the
 // call, whose return value or throw is the stand-in's answer. `calls` records every operation in order.
@@ -17,6 +23,7 @@ function standIn(on = {}) {
   const calls = [];
   class FakeEntry {
     constructor(service, account) {
+      servicesSeen.push(service);
       calls.push(['new', service, account]);
       on.new?.(service, account);
     }
@@ -41,12 +48,13 @@ const withCode = (message, code) => Object.assign(new Error(message), { code });
 test('the vault goes by IMAP_VAULT_SERVICE, which the test environment set to a test-only name, unless a service is passed', () => {
   assert.equal(process.env.IMAP_VAULT_SERVICE, TEST_SERVICE);
   assert.notEqual(TEST_SERVICE, 'imap-mail');
+  assert.ok(TEST_SERVICE.startsWith(TEST_SERVICE_PREFIX));
   const byEnv = standIn({ get: () => SECRET });
   new CredentialVault({ Entry: byEnv.Entry }).get('Acct');
   assert.deepEqual(byEnv.calls[0], ['new', TEST_SERVICE, 'Acct']);
   const byArgument = standIn({ get: () => SECRET });
-  new CredentialVault({ Entry: byArgument.Entry, service: 'another-test-service' }).get('Acct');
-  assert.deepEqual(byArgument.calls[0], ['new', 'another-test-service', 'Acct']);
+  new CredentialVault({ Entry: byArgument.Entry, service: ANOTHER }).get('Acct');
+  assert.deepEqual(byArgument.calls[0], ['new', ANOTHER, 'Acct']);
 });
 
 test('the methods keep their arguments: set(account, password), get(account), has(account), delete(account), and lookup(account)', () => {
@@ -57,8 +65,8 @@ test('the methods keep their arguments: set(account, password), get(account), ha
 // ── set ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 test('set stores the password under the service and the account name', () => {
   const { Entry, calls } = standIn();
-  new CredentialVault({ Entry, service: 'svc' }).set('Acct', SECRET);
-  assert.deepEqual(calls, [['new', 'svc', 'Acct'], ['set', SECRET]]);
+  new CredentialVault({ Entry, service: SVC }).set('Acct', SECRET);
+  assert.deepEqual(calls, [['new', SVC, 'Acct'], ['set', SECRET]]);
 });
 
 test('set refuses an empty password, and touches no entry', () => {
@@ -104,8 +112,8 @@ test('delete returns what the keyring says, and false for every error', () => {
 // ── lookup ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 test('lookup: a password the keyring answered with is present', () => {
   const { Entry, calls } = standIn({ get: () => SECRET });
-  assert.deepEqual(new CredentialVault({ Entry, service: 'svc' }).lookup('Acct'), { state: 'present' });
-  assert.deepEqual(calls, [['new', 'svc', 'Acct'], ['get']], 'it reads, and changes nothing');
+  assert.deepEqual(new CredentialVault({ Entry, service: SVC }).lookup('Acct'), { state: 'present' });
+  assert.deepEqual(calls, [['new', SVC, 'Acct'], ['get']], 'it reads, and changes nothing');
 });
 
 test('lookup: an empty string the keyring answered with is still an entry, so present', () => {
@@ -173,4 +181,15 @@ test('lookup writes nothing to stdout or stderr', () => {
     process.stderr.write = err;
   }
   assert.deepEqual(written, []);
+});
+
+// ── the two checks that need the whole file to have run: these must stay the last tests ─────────────────────────────────────────
+test('every service name a vault in this file was given starts with the test-only prefix, the default included', () => {
+  assert.ok(servicesSeen.length > 20, `the stand-in Entry was built ${servicesSeen.length} times`);
+  assert.deepEqual(servicesSeen.filter((service) => !service.startsWith(TEST_SERVICE_PREFIX)), []);
+  assert.ok(servicesSeen.includes(TEST_SERVICE), 'the default service, taken from IMAP_VAULT_SERVICE, was used');
+});
+
+test('no vault in this file reached the real keyring: test-env.mjs refuses and records every such call, and the record is empty', () => {
+  assert.deepEqual(keyringAttempts, []);
 });

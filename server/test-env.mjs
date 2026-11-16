@@ -4,14 +4,20 @@
 // It points HOME, the vault service, the accounts file and the token cache at throwaway names, removes the variables that would
 // point a test at a session bus or a Microsoft tenant, and makes the two ways JavaScript has of opening a network connection, a
 // socket connect (net, tls, http, nodemailer, imapflow) and fetch, throw, so that a test whose guard regressed still cannot reach
-// anything. The keyring itself is native code that this cannot stop: the vault tests never build the real Entry.
+// anything. The keyring is stood in for by no-keyring.mjs, imported first below: the real @napi-rs/keyring module is never loaded,
+// and a call that reaches its Entry is refused and recorded in keyringAttempts.
+import './no-keyring.mjs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 
+export { keyringAttempts, RefusedEntry } from './no-keyring.mjs';
+
 export const TEST_HOME = mkdtempSync(path.join(tmpdir(), 'llm-email-mcp-test-'));
-export const TEST_SERVICE = 'llm-email-mcp-test-only-service';
+// Every service name a test gives a vault starts with TEST_SERVICE_PREFIX; TEST_SERVICE is the one IMAP_VAULT_SERVICE is set to.
+export const TEST_SERVICE_PREFIX = 'llm-email-mcp-test-only-';
+export const TEST_SERVICE = `${TEST_SERVICE_PREFIX}service`;
 
 process.env.HOME = TEST_HOME;
 process.env.USERPROFILE = TEST_HOME;

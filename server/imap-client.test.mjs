@@ -4,7 +4,9 @@
 //
 // Run from server/: node --test imap-client.test.mjs
 // Nothing here reaches Microsoft, a mail server, a token cache or a credential: the Ms365Auth and the vault are stand-ins, and
-// the global fetch is replaced by a recorder for each test and put back after it.
+// the global fetch is replaced by a recorder for each test and put back after it. The keyring is stood in for first (no-keyring.mjs),
+// so that an ImapManager given no vault could not reach a real one.
+import './no-keyring.mjs';
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { ImapManager } from './imap-client.js';

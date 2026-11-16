@@ -3,7 +3,9 @@
 // Run from server/: node --test m365-ipv6.test.mjs
 // Nothing here reaches a mail server or reads a credential: DNS answers come from a stub, the
 // access token is a placeholder, IMAP sockets go to a closed port on this machine and SMTP
-// transports are stand-ins.
+// transports are stand-ins. The keyring is stood in for first (no-keyring.mjs), so that an ImapManager given no vault could not
+// reach a real one.
+import './no-keyring.mjs';
 import { test, before } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
