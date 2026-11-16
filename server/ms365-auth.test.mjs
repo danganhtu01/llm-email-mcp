@@ -162,3 +162,29 @@ test('graphMailboxRefusal: null when the sign-in identity is the mailbox, the re
   );
   assert.match(graphMailboxRefusal(account({ signInUser: ` ${OWNER} ` })), /signs in as owner@example\.invalid, not/);
 });
+
+// ML-033 Low cc: ms365_login_graph refuses the same account, naming itself.
+test('graphMailboxRefusal names the tool it is asked for, and is still null when /me is the mailbox', () => {
+  assert.equal(
+    graphMailboxRefusal(account({ signInUser: OWNER }), 'ms365_login_graph'),
+    `ms365_login_graph: this account signs in as ${OWNER}, not its mailbox ${BOX}; Graph /me would act on the wrong mailbox`
+  );
+  assert.equal(graphMailboxRefusal(account(), 'ms365_login_graph'), null);
+  assert.equal(graphMailboxRefusal(account({ signInUser: ` ${BOX.toUpperCase()} ` }), 'ms365_login_graph'), null);
+});
+
+// index.js starts the server when it is imported, so it cannot be imported here: this reads its source and checks that the
+// ms365_login_graph case refuses with graphMailboxRefusal, naming itself, before it starts the device login.
+test('index.js refuses ms365_login_graph for an account that signs in as another address than its mailbox, before the device login', () => {
+  const source = readFileSync(new URL('./index.js', import.meta.url), 'utf8');
+  const start = source.indexOf("case 'ms365_login_graph': {");
+  const end = source.indexOf("case 'delete_credential': {");
+  assert.ok(start > 0 && end > start, 'the ms365_login_graph case is found');
+  const block = source.slice(start, end);
+  const refusal = block.indexOf("graphMailboxRefusal(account, 'ms365_login_graph')");
+  const login = block.indexOf('beginDeviceLogin(');
+  assert.ok(refusal > 0, 'the case asks graphMailboxRefusal, naming ms365_login_graph');
+  assert.match(block, /if \(refusal\) throw new Error\(refusal\);/, 'and throws the refusal');
+  assert.ok(login > refusal, 'the device login starts only after the refusal check');
+  assert.match(source, /import \{[^}]*\bgraphMailboxRefusal\b[^}]*\} from '\.\/ms365-auth\.js'/, 'index.js imports it');
+});

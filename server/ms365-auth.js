@@ -95,12 +95,13 @@ export function signInUserOf(account) {
 }
 
 // Microsoft Graph's /me is the signed-in identity's own mailbox. An account whose signInUser differs from its `user` (case does not
-// matter) signs in as another identity than its mailbox, so /me is not the mailbox: the Graph route refuses it (ML-033 Low y). Returns
-// the refusal text, or null when /me is the account's mailbox.
-export function graphMailboxRefusal(account) {
+// matter) signs in as another identity than its mailbox, so /me is not the mailbox: the Graph route refuses it (ML-033 Low y), and so
+// does the Graph consent, ms365_login_graph, which would grant what mark_read_graph then refuses (ML-033 Low cc). `tool` is the tool
+// the text names (mark_read_graph unless the caller says another). Returns the refusal text, or null when /me is the account's mailbox.
+export function graphMailboxRefusal(account, tool = 'mark_read_graph') {
   const signInUser = signInUserOf(account);
   if (String(signInUser).toLowerCase() === String(account.user).toLowerCase()) return null;
-  return `mark_read_graph: this account signs in as ${signInUser}, not its mailbox ${account.user}; Graph /me would act on the wrong mailbox`;
+  return `${tool}: this account signs in as ${signInUser}, not its mailbox ${account.user}; Graph /me would act on the wrong mailbox`;
 }
 
 // One entry of login_accounts' list: the mailbox (`user`) and the address to sign in with (`signInUser`, the account's own `user`
