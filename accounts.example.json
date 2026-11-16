@@ -11,7 +11,7 @@
     "tenantId": "common"
   },
   {
-    "_comment": "Microsoft 365 mailbox that is not the address you sign in with (an alias, or a shared mailbox). 'user' is the mailbox: IMAP and SMTP log in as it. The optional 'signInUser' is the address you sign in with at ms365_login, the username the sign-in is cached under; the server finds the cached sign-in by it instead of by 'user'. Leave it out when you sign in with the mailbox's own address, as in the entry above (then nothing changes).",
+    "_comment": "Microsoft 365 mailbox that is not the address you sign in with (an alias, or a shared mailbox). 'user' is the mailbox: IMAP and SMTP log in as it. The optional 'signInUser' is the address you sign in with at ms365_login, the username the sign-in is cached under; the server finds the cached sign-in by it instead of by 'user'. It is used trimmed; leave it out (or empty, blank or not a string) when you sign in with the mailbox's own address, as in the entry above (then nothing changes). With it set to another address than 'user', mark_read_graph is refused for the account (Graph's /me would be the sign-in address's mailbox, not 'user').",
     "name": "Shared mailbox Microsoft 365",
     "host": "outlook.office365.com",
     "port": 993,

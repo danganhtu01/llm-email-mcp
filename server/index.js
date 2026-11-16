@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync, existsSync, copyFileSync, statSync } from 
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { ImapManager } from './imap-client.js';
-import { Ms365Auth, isOAuthAccount, GRAPH_LOGIN_SCOPES } from './ms365-auth.js';
+import { Ms365Auth, isOAuthAccount, loginEntry, loginInstructions, GRAPH_LOGIN_SCOPES } from './ms365-auth.js';
 import { CredentialVault } from './vault.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -714,31 +714,23 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             signedIn = false;
           }
           if (signedIn) {
-            logins.push({ account: a.name, user: a.user, status: 'already_signed_in' });
+            logins.push(loginEntry(a, { status: 'already_signed_in' }));
             continue;
           }
           try {
             const info = await ms365.beginDeviceLogin(a);
-            logins.push({
-              account: a.name,
-              user: a.user,
+            logins.push(loginEntry(a, {
               status: 'awaiting_user',
               userCode: info.userCode,
               verificationUri: info.verificationUri,
               expiresInSeconds: info.expiresInSeconds,
-            });
+            }));
           } catch (e) {
-            logins.push({ account: a.name, user: a.user, status: 'error', error: e.message });
+            logins.push(loginEntry(a, { status: 'error', error: e.message }));
           }
         }
 
-        const pending = logins.filter((l) => l.status === 'awaiting_user');
-        result = {
-          logins,
-          instructions: pending.length
-            ? `For each account below: open its verificationUri and enter its userCode, signing in with that account's address and approving. ${pending.length} account(s) need sign-in. Then run test_credential (or login_accounts again) to confirm.`
-            : 'No accounts need sign-in. (Non-SSO/password accounts are not handled here.)',
-        };
+        result = { logins, instructions: loginInstructions(logins) };
         break;
       }
 

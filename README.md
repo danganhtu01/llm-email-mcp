@@ -17,8 +17,9 @@ standard IMAP server.
 | [`server/vault.js`](server/vault.js) | The OS keychain credential store |
 | [`server/test-live.mjs`](server/test-live.mjs), [`server/test-newtools.mjs`](server/test-newtools.mjs), [`server/test-vault.mjs`](server/test-vault.mjs), [`server/test-writetools.mjs`](server/test-writetools.mjs) | Tests |
 | [`server/m365-ipv6.test.mjs`](server/m365-ipv6.test.mjs) | Tests of the IPv6 pin, no network: `cd server && node --test m365-ipv6.test.mjs` |
-| [`server/ms365-auth.test.mjs`](server/ms365-auth.test.mjs) | Tests of the per-account `signInUser` (the cached sign-in is found by it, not by `user`), stand-in cache, no network: `cd server && node --test ms365-auth.test.mjs` |
-| [`docker/test-node.Dockerfile`](docker/test-node.Dockerfile) | Runs both node test files in an image build on corsair, as a non-root user, the report kept in the image (its header has the command) |
+| [`server/ms365-auth.test.mjs`](server/ms365-auth.test.mjs) | Tests of the per-account `signInUser` (the cached sign-in is found by it, not by `user`; a padded value is trimmed, a blank one not set; `login_accounts` lists it), stand-in cache, no network: `cd server && node --test ms365-auth.test.mjs` |
+| [`server/imap-client.test.mjs`](server/imap-client.test.mjs) | Tests that `mark_read_graph` is refused for an account whose `signInUser` is not its `user`, before any token or network call, stand-ins only: `cd server && node --test imap-client.test.mjs` |
+| [`docker/test-node.Dockerfile`](docker/test-node.Dockerfile) | Runs every `server/*.test.mjs` node test file in an image build on corsair, as a non-root user, the report kept in the image (its header has the command) |
 | [`server/package.json`](server/package.json), [`server/package-lock.json`](server/package-lock.json) | Node dependencies |
 | [`skills/email-report/SKILL.md`](skills/email-report/SKILL.md), [`skills/reply-suggestion/SKILL.md`](skills/reply-suggestion/SKILL.md), [`skills/email-reminders/SKILL.md`](skills/email-reminders/SKILL.md) | The plugin's skills (§ Skills) |
 | [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json), [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) | The plugin and its local marketplace |
@@ -242,9 +243,14 @@ warning above). To set up Exchange Online SSO:
   The server then finds the cached sign-in by that username (case does not
   matter) instead of by `user`, and `ms365_login` asks you to sign in as it.
   IMAP and SMTP still log in as `user`. An account without the field, or with an
-  empty or non-string value, behaves as before. The device-code request takes no
-  login hint, so sign in with exactly that address. See "Shared mailbox
-  Microsoft 365" in `accounts.example.json`.
+  empty, blank (only whitespace) or non-string value, behaves as before; a value
+  with spaces around it is used trimmed. The device-code request takes no
+  login hint, so sign in with exactly that address; `login_accounts` lists it
+  per account as `signInUser` (beside `user`, the mailbox) and tells you to sign
+  in with it. `mark_read_graph` is **refused** for an account whose `signInUser`
+  differs from its `user` (case does not matter): Graph's `/me` is the
+  sign-in address's own mailbox, not `user`, so the call would act on the wrong
+  mailbox. See "Shared mailbox Microsoft 365" in `accounts.example.json`.
 
 **One-time Azure setup:**
 1. Go to the [Azure / Entra portal](https://entra.microsoft.com) → **App registrations** → **New registration**. Give it a name; leave redirect URI blank.
@@ -291,7 +297,10 @@ scopes across two resources. So Graph needs its **own one-time consent**: run
 `mark_read_graph` acquires Graph tokens silently from the shared refresh-token
 cache. Add the delegated **Mail.ReadWrite** permission to your Azure app
 registration alongside IMAP.AccessAsUser.All. M365/OAuth2 accounts only — IMAP
-accounts already toggle read state via `mark_read`.
+accounts already toggle read state via `mark_read`. Graph's `/me` is the mailbox
+of the address you signed in with, so an account with a `signInUser` other than
+its `user` (an alias or a shared mailbox) is refused, before any token or
+network call.
 
 ### Microsoft Exchange (legacy / on-premises)
 - **Host:** `mail.yourcompany.com` (on-premises Exchange — ask your IT team)
@@ -343,7 +352,7 @@ accounts already toggle read state via `mark_read`.
 | `rename_folder` | Rename or move an IMAP folder/mailbox |
 | `create_draft` | Save a composed message to the Drafts folder without sending |
 | `add_account` | Add a new Microsoft 365 (SSO) or IMAP account to `accounts.json` |
-| `login_accounts` | Sign in every Microsoft 365 account that isn't authenticated yet |
+| `login_accounts` | Sign in every Microsoft 365 account that isn't authenticated yet; lists each one's mailbox (`user`) and the address to sign in with (`signInUser`) |
 | `ms365_login` | Start Microsoft 365 SSO (device-code flow) for one OAuth2 account |
 | `set_credential` | Store an account's password securely in the OS keychain |
 | `list_credentials` | Show how each account authenticates (never reveals passwords) |

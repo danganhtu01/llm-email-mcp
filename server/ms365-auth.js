@@ -86,11 +86,35 @@ function oauthConfig(account) {
 }
 
 // The username the account's sign-in is cached under. It is `user` unless the account names another in the optional `signInUser` (a
-// non-empty string): a mailbox reached by an alias or a shared-mailbox address is signed in with the owner's own identity, and the
-// cache holds it under that name, so `user` never finds it. Only the lookup in the token cache goes by this; IMAP and SMTP keep
-// logging in to the mailbox as `user`. An account without the field behaves exactly as before. (mail-assistant ML-033 item i.)
+// string with something in it besides whitespace, used trimmed): a mailbox reached by an alias or a shared-mailbox address is signed
+// in with the owner's own identity, and the cache holds it under that name, so `user` never finds it. A blank or whitespace-only
+// value is not set (ML-033 Low z). Only the lookup in the token cache goes by this; IMAP and SMTP keep logging in to the mailbox as
+// `user`. An account without the field behaves exactly as before. (mail-assistant ML-033 item i.)
 export function signInUserOf(account) {
-  return typeof account.signInUser === 'string' && account.signInUser !== '' ? account.signInUser : account.user;
+  return typeof account.signInUser === 'string' && account.signInUser.trim() !== '' ? account.signInUser.trim() : account.user;
+}
+
+// Microsoft Graph's /me is the signed-in identity's own mailbox. An account whose signInUser differs from its `user` (case does not
+// matter) signs in as another identity than its mailbox, so /me is not the mailbox: the Graph route refuses it (ML-033 Low y). Returns
+// the refusal text, or null when /me is the account's mailbox.
+export function graphMailboxRefusal(account) {
+  const signInUser = signInUserOf(account);
+  if (String(signInUser).toLowerCase() === String(account.user).toLowerCase()) return null;
+  return `mark_read_graph: this account signs in as ${signInUser}, not its mailbox ${account.user}; Graph /me would act on the wrong mailbox`;
+}
+
+// One entry of login_accounts' list: the mailbox (`user`) and the address to sign in with (`signInUser`, the account's own `user`
+// unless it names another; ML-033 Low x), then the status fields.
+export function loginEntry(account, fields) {
+  return { account: account.name, user: account.user, signInUser: signInUserOf(account), ...fields };
+}
+
+// login_accounts' instruction text for the entries it listed.
+export function loginInstructions(logins) {
+  const pending = logins.filter((l) => l.status === 'awaiting_user');
+  return pending.length
+    ? `For each account below: open its verificationUri and enter its userCode, signing in with the address in its signInUser field (the mailbox's own address unless the account names another) and approving. ${pending.length} account(s) need sign-in. Then run test_credential (or login_accounts again) to confirm.`
+    : 'No accounts need sign-in. (Non-SSO/password accounts are not handled here.)';
 }
 
 export class Ms365AuthRequiredError extends Error {

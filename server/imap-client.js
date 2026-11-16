@@ -4,7 +4,7 @@ import nodemailer from 'nodemailer';
 import MailComposer from 'nodemailer/lib/mail-composer/index.js';
 import { createWriteStream, mkdirSync } from 'fs';
 import path from 'path';
-import { Ms365Auth, isOAuthAccount, SMTP_SCOPES, GRAPH_SCOPES } from './ms365-auth.js';
+import { Ms365Auth, isOAuthAccount, graphMailboxRefusal, SMTP_SCOPES, GRAPH_SCOPES } from './ms365-auth.js';
 import { CredentialVault } from './vault.js';
 import {
   overIpv6,
@@ -351,6 +351,10 @@ export class ImapManager {
         `mark_read_graph only works with Microsoft 365 / OAuth2 accounts. "${account.name}" is a password/IMAP account — use mark_read with its UID instead.`
       );
     }
+    // Graph /me is the signed-in identity's mailbox: refused, before any token or network call, when that is not this account's
+    // mailbox (a signInUser other than user; ML-033 Low y).
+    const refusal = graphMailboxRefusal(account);
+    if (refusal) throw new Error(refusal);
     if (!Array.isArray(messageIds) || messageIds.length === 0) {
       throw new Error('"message_ids" must be a non-empty array of Graph message IDs.');
     }
