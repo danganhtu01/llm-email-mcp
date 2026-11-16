@@ -938,7 +938,9 @@ if (httpPort) {
   //   • CORS is OFF by default, so a malicious web page cannot call it from a
   //     browser. Set MCP_HTTP_ALLOW_ORIGIN to a specific origin only if needed.
   //   • If MCP_HTTP_TOKEN is set, every request must send "Authorization:
-  //     Bearer <token>". Strongly recommended.
+  //     Bearer <token>". Strongly recommended. With none, a request whose Host is not
+  //     a loopback name on this port, or whose Origin is not loopback (or the one
+  //     MCP_HTTP_ALLOW_ORIGIN names), is refused 403, so DNS rebinding cannot reach it.
   const allowedToken = process.env.MCP_HTTP_TOKEN || '';
   const allowedOrigin = process.env.MCP_HTTP_ALLOW_ORIGIN || '';
 
@@ -962,11 +964,12 @@ if (httpPort) {
       res.setHeader('Access-Control-Expose-Headers', 'mcp-session-id');
     }
     try {
-      // What is answered before the MCP transport sees the request: OPTIONS (403 unless CORS is on), the bearer check (401) and
-      // the path (404), in that order. The decision is httpGate's (http-guard.js; http-guard.test.mjs).
+      // What is answered before the MCP transport sees the request: with no token, the Host and Origin checks (403), then OPTIONS
+      // (403 unless CORS is on), the bearer check (401) and the path (404), in that order. The decision is httpGate's
+      // (http-guard.js; http-guard.test.mjs).
       const early = httpGate(
-        { method: req.method, authorization: req.headers['authorization'], url: req.url, hostHeader: req.headers.host },
-        { allowedToken, allowedOrigin, mcpPath, host }
+        { method: req.method, authorization: req.headers['authorization'], url: req.url, hostHeader: req.headers.host, origin: req.headers.origin },
+        { allowedToken, allowedOrigin, mcpPath, host, port: Number(httpPort) }
       );
       if (early && early.body) {
         res.writeHead(early.status, { 'content-type': 'application/json' });

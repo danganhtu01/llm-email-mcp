@@ -35,14 +35,47 @@ export function httpStartRefusal(host, token) {
   );
 }
 
+// True when a Host header names this machine on the port the server is bound to (ML-033 Low tt): a loopback name (isLoopbackHost:
+// localhost, 127.x.x.x, [::1]) followed by ":<port>" or by nothing. A missing or malformed header, a name that is not loopback, and
+// a loopback name on another port are not. A page that DNS rebinding has made same-origin with the server still sends its own
+// name as Host, so this is what tells it from a client on this machine.
+export function isLoopbackHostHeader(hostHeader, port) {
+  if (typeof hostHeader !== 'string') return false;
+  const m = /^(\[[0-9a-fA-F:.]+\]|[^\s:[\]/@?#]+)(?::(\d{1,5}))?$/.exec(hostHeader);
+  if (!m || !isLoopbackHost(m[1])) return false;
+  return m[2] === undefined || m[2] === String(port);
+}
+
+// True when an Origin header names a loopback page (http or https, any port). "null", a malformed value and any other name are not.
+export function isLoopbackOrigin(origin) {
+  try {
+    const u = new URL(origin);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && isLoopbackHost(u.hostname);
+  } catch (_) {
+    return false;
+  }
+}
+
+const forbidden = (message) => ({ status: 403, body: { jsonrpc: '2.0', error: { code: -32002, message }, id: null } });
+
 // What the server answers before it hands a request to the MCP transport, or null when it hands it over. `request` is
-// { method, authorization, url, hostHeader } (the Authorization and Host headers as received); `config` is
-// { allowedToken, allowedOrigin, mcpPath, host } as index.js read them. Returns { status, body? }, body an object to send as JSON:
+// { method, authorization, url, hostHeader, origin } (the Authorization, Host and Origin headers as received); `config` is
+// { allowedToken, allowedOrigin, mcpPath, host, port } as index.js read them. Returns { status, body? }, body an object to send as JSON:
+//   no token is set and the Host header is not a loopback name on `port` (or has none)   403, whatever the method and path;
+//   no token is set and an Origin header is sent that is not loopback, not allowedOrigin and allowedOrigin is not "*"   403;
 //   OPTIONS            204 when a CORS origin is allowed, 403 when none is (CORS is off by default);
 //   a token is set and the Authorization header is not exactly "Bearer <token>"   401, whatever the path;
 //   a path other than mcpPath (the query string does not count)   404.
-// The order is the order of those checks: a request without the token never learns whether its path exists.
-export function httpGate({ method, authorization, url, hostHeader }, { allowedToken, allowedOrigin, mcpPath, host }) {
+// The order is the order of those checks: a request without the token never learns whether its path exists. With a token set the
+// first two do not run: the token is what keeps out a page that does not know it (a rebinding page cannot), and a server bound off
+// loopback with a token is allowed to start, whose Host is the machine's own name and no loopback one.
+export function httpGate({ method, authorization, url, hostHeader, origin }, { allowedToken, allowedOrigin, mcpPath, host, port }) {
+  if (!allowedToken) {
+    if (!isLoopbackHostHeader(hostHeader, port)) return forbidden('Forbidden host');
+    if (typeof origin === 'string' && origin !== '' && origin !== allowedOrigin && allowedOrigin !== '*' && !isLoopbackOrigin(origin)) {
+      return forbidden('Forbidden origin');
+    }
+  }
   if (method === 'OPTIONS') return { status: allowedOrigin ? 204 : 403 };
   if (allowedToken) {
     if ((authorization || '') !== `Bearer ${allowedToken}`) {
