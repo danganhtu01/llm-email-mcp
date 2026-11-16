@@ -1,6 +1,6 @@
 // http-guard.test.mjs — the HTTP transport's decisions (http-guard.js; mail-assistant ML-036): the refusal to start on a host that is
-// not loopback with no token, the bearer check (401), OPTIONS (403 with no CORS origin) and the path (404), and the lines of index.js
-// that call them.
+// not loopback with no token, with no token the refusal (403) of a Host or Origin that is not loopback (DNS rebinding; ML-033 Low tt),
+// the bearer check (401), OPTIONS (403 with no CORS origin) and the path (404), and the lines of index.js that call them.
 //
 // Run from server/: node --test http-guard.test.mjs
 // Nothing here starts a server or reaches a network, a keyring or a credential: the decisions are pure functions of strings, and
@@ -9,10 +9,10 @@ import './test-env.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { isLoopbackHost, httpStartRefusal, httpGate } from './http-guard.js';
+import { isLoopbackHost, isLoopbackHostHeader, isLoopbackOrigin, httpStartRefusal, httpGate } from './http-guard.js';
 
 const TOKEN = 'placeholder-token-not-a-secret';
-const config = (extra = {}) => ({ allowedToken: '', allowedOrigin: '', mcpPath: '/mcp', host: '127.0.0.1', ...extra });
+const config = (extra = {}) => ({ allowedToken: '', allowedOrigin: '', mcpPath: '/mcp', host: '127.0.0.1', port: 3939, ...extra });
 const request = (extra = {}) => ({ method: 'POST', authorization: undefined, url: '/mcp', hostHeader: '127.0.0.1:3939', ...extra });
 
 // ── loopback ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -121,9 +121,109 @@ test('httpGate: the MCP path is the one configured', () => {
   assert.deepEqual(httpGate(request({ url: '/mcp' }), cfg), NOT_FOUND);
 });
 
-test('httpGate: with no Host header the configured host stands in, and an invalid one throws for index.js to answer 500', () => {
-  assert.equal(httpGate(request({ hostHeader: undefined }), config()), null);
-  assert.throws(() => httpGate(request({ hostHeader: 'bad host' }), config()), TypeError);
+test('httpGate: with a token and no Host header the configured host stands in, and an invalid one throws for index.js to answer 500', () => {
+  const cfg = config({ allowedToken: TOKEN });
+  const authorization = `Bearer ${TOKEN}`;
+  assert.equal(httpGate(request({ hostHeader: undefined, authorization }), cfg), null);
+  assert.throws(() => httpGate(request({ hostHeader: 'bad host', authorization }), cfg), TypeError);
+});
+
+// ── the Host and Origin checks, with no token (DNS rebinding; ML-033 Low tt) ───────────────────────────────────────────────────
+const FORBIDDEN_HOST = { status: 403, body: { jsonrpc: '2.0', error: { code: -32002, message: 'Forbidden host' }, id: null } };
+const FORBIDDEN_ORIGIN = { status: 403, body: { jsonrpc: '2.0', error: { code: -32002, message: 'Forbidden origin' }, id: null } };
+
+test('httpGate: with no token, a Host that is not a loopback name (a rebinding page\'s own name) is 403 and nothing goes on, whatever the method or path', () => {
+  for (const hostHeader of [
+    'rebind.example', 'rebind.example:3939', 'localhost.rebind.example:3939', '127.0.0.1.rebind.example', '192.168.1.5:3939', '10.0.0.1', '0.0.0.0:3939', '[::]:3939',
+  ]) {
+    for (const method of ['POST', 'GET', 'DELETE', 'OPTIONS']) {
+      assert.deepEqual(httpGate(request({ method, hostHeader }), config()), FORBIDDEN_HOST, `${method} ${hostHeader}`);
+    }
+    assert.deepEqual(httpGate(request({ hostHeader, url: '/elsewhere' }), config()), FORBIDDEN_HOST, `${hostHeader} /elsewhere learns nothing of the path`);
+  }
+});
+
+test('httpGate: with no token, a loopback Host, with the bound port or without a port, is let through', () => {
+  for (const hostHeader of ['localhost', 'localhost:3939', 'LOCALHOST:3939', '127.0.0.1', '127.0.0.1:3939', '127.5.5.5:3939', '[::1]', '[::1]:3939', '[::ffff:127.0.0.1]:3939']) {
+    assert.equal(httpGate(request({ hostHeader }), config()), null, hostHeader);
+    assert.equal(httpGate(request({ hostHeader, method: 'GET' }), config()), null, `GET ${hostHeader}`);
+  }
+});
+
+test('httpGate: with no token, a missing Host header is 403 (the configured host no longer stands in)', () => {
+  for (const hostHeader of [undefined, null, '', 123, ['localhost']]) {
+    assert.deepEqual(httpGate(request({ hostHeader }), config()), FORBIDDEN_HOST, JSON.stringify(hostHeader) ?? 'undefined');
+  }
+});
+
+test('httpGate: with no token, a loopback name on another port, or with a malformed Host, is 403 and never throws', () => {
+  for (const hostHeader of [
+    'localhost:80', 'localhost:3940', 'localhost:39390', 'localhost:03939', 'localhost:', '127.0.0.1:1', '[::1]:3940', 'localhost:3939:3939',
+    'bad host', ' localhost', 'localhost ', 'localhost:3939 ', '::1', '[::1', 'a@localhost', 'localhost@rebind.example', 'localhost/x', 'localhost?x', 'http://localhost:3939', '[localhost]',
+  ]) {
+    assert.deepEqual(httpGate(request({ hostHeader }), config()), FORBIDDEN_HOST, JSON.stringify(hostHeader));
+  }
+});
+
+test('httpGate: the port is the one configured, and a config without one lets no Host that names a port through', () => {
+  assert.equal(httpGate(request({ hostHeader: 'localhost:8080' }), config({ port: 8080 })), null);
+  assert.deepEqual(httpGate(request({ hostHeader: 'localhost:3939' }), config({ port: 8080 })), FORBIDDEN_HOST);
+  assert.deepEqual(httpGate(request({ hostHeader: 'localhost:3939' }), config({ port: undefined })), FORBIDDEN_HOST);
+  assert.equal(httpGate(request({ hostHeader: 'localhost' }), config({ port: undefined })), null, 'a Host with no port names no wrong one');
+});
+
+test('httpGate: with a token set, the Host and Origin are not checked: only the bearer check and the path are, as before', () => {
+  const cfg = config({ allowedToken: TOKEN });
+  const authorization = `Bearer ${TOKEN}`;
+  assert.equal(httpGate(request({ hostHeader: 'rebind.example', authorization }), cfg), null);
+  assert.equal(httpGate(request({ hostHeader: 'rebind.example:80', authorization, origin: 'https://rebind.example' }), cfg), null);
+  assert.deepEqual(httpGate(request({ hostHeader: 'rebind.example' }), cfg), UNAUTHORIZED, 'a rebinding page without the token gets 401, not the Host answer');
+  assert.equal(httpGate(request({ hostHeader: 'rebind.example', authorization, url: '/elsewhere' }), cfg).status, 404);
+});
+
+test('httpGate: the Host check comes before OPTIONS, the bearer check and the path', () => {
+  assert.deepEqual(httpGate(request({ method: 'OPTIONS', hostHeader: 'rebind.example' }), config({ allowedOrigin: 'https://example.invalid' })), FORBIDDEN_HOST, 'not a 204 preflight');
+  assert.deepEqual(httpGate(request({ method: 'OPTIONS', hostHeader: 'rebind.example' }), config()), FORBIDDEN_HOST, 'a body, where an OPTIONS with a loopback Host has none');
+  assert.deepEqual(httpGate(request({ method: 'OPTIONS' }), config()), { status: 403 });
+});
+
+test('isLoopbackHostHeader: a loopback name with the bound port or none; nothing else', () => {
+  assert.equal(isLoopbackHostHeader('localhost:3939', 3939), true);
+  assert.equal(isLoopbackHostHeader('localhost:3939', '3939'), true);
+  assert.equal(isLoopbackHostHeader('[::1]', 3939), true);
+  assert.equal(isLoopbackHostHeader('localhost:3939', 3940), false);
+  assert.equal(isLoopbackHostHeader('rebind.example', 3939), false);
+  assert.equal(isLoopbackHostHeader(undefined, 3939), false);
+});
+
+test('httpGate: with no token, an Origin that is not loopback is 403 even from a loopback Host, and a loopback Origin, or none, is let through', () => {
+  for (const origin of ['https://rebind.example', 'http://rebind.example:3939', 'http://localhost.rebind.example', 'http://localhost@rebind.example', 'null', 'file://', 'ftp://localhost', 'localhost', 'http://192.168.1.5:3939']) {
+    assert.deepEqual(httpGate(request({ origin }), config()), FORBIDDEN_ORIGIN, origin);
+    assert.deepEqual(httpGate(request({ method: 'OPTIONS', origin }), config()), FORBIDDEN_ORIGIN, `OPTIONS ${origin}`);
+  }
+  for (const origin of ['http://localhost:3000', 'https://localhost', 'http://127.0.0.1:5173', 'http://[::1]:3000', 'HTTP://LOCALHOST:8080', undefined, '']) {
+    assert.equal(httpGate(request({ origin }), config()), null, JSON.stringify(origin) ?? 'undefined');
+  }
+});
+
+test('httpGate: with no token, the Origin that MCP_HTTP_ALLOW_ORIGIN names is let through (and its preflight is 204), any other is 403, and "*" allows all', () => {
+  const cfg = config({ allowedOrigin: 'https://example.invalid' });
+  assert.equal(httpGate(request({ origin: 'https://example.invalid' }), cfg), null);
+  assert.deepEqual(httpGate(request({ method: 'OPTIONS', origin: 'https://example.invalid' }), cfg), { status: 204 });
+  assert.deepEqual(httpGate(request({ origin: 'https://other.invalid' }), cfg), FORBIDDEN_ORIGIN);
+  assert.equal(httpGate(request({ origin: 'http://localhost:3000' }), cfg), null);
+  assert.equal(httpGate(request({ origin: 'https://other.invalid' }), config({ allowedOrigin: '*' })), null);
+  assert.deepEqual(httpGate(request({ hostHeader: 'rebind.example', origin: 'https://other.invalid' }), config({ allowedOrigin: '*' })), FORBIDDEN_HOST, '"*" does not open the Host check');
+});
+
+test('isLoopbackOrigin: http or https on a loopback name, any port; nothing else', () => {
+  assert.equal(isLoopbackOrigin('http://localhost:3000'), true);
+  assert.equal(isLoopbackOrigin('https://[::1]'), true);
+  assert.equal(isLoopbackOrigin('http://127.1.2.3:80'), true);
+  assert.equal(isLoopbackOrigin('http://rebind.example'), false);
+  assert.equal(isLoopbackOrigin('null'), false);
+  assert.equal(isLoopbackOrigin(''), false);
+  assert.equal(isLoopbackOrigin(undefined), false);
 });
 
 // ── index.js ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -154,7 +254,7 @@ test('index.js reads the host (default 127.0.0.1) and the token from the environ
 });
 
 test('index.js answers OPTIONS, the bearer check and the path through httpGate, with the config it read, and by no check of its own', () => {
-  assert.match(httpBranch, /httpGate\(\s*\{ method: req\.method, authorization: req\.headers\['authorization'\], url: req\.url, hostHeader: req\.headers\.host \},\s*\{ allowedToken, allowedOrigin, mcpPath, host \}\s*\)/);
+  assert.match(httpBranch, /httpGate\(\s*\{ method: req\.method, authorization: req\.headers\['authorization'\], url: req\.url, hostHeader: req\.headers\.host, origin: req\.headers\.origin \},\s*\{ allowedToken, allowedOrigin, mcpPath, host, port: Number\(httpPort\) \}\s*\)/);
   assert.doesNotMatch(httpBranch, /Unauthorized|Not found|Bearer \$\{|req\.method === 'OPTIONS'|pathname !==/, 'no 401, 404 or OPTIONS answer is built by hand');
   const gate = httpBranch.indexOf('httpGate(');
   const transport = httpBranch.indexOf('new StreamableHTTPServerTransport(');

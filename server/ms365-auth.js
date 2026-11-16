@@ -133,7 +133,7 @@ export class Ms365Auth {
   constructor(cacheFile = DEFAULT_CACHE_FILE) {
     this.cacheFile = cacheFile;
     this.apps = new Map(); // key: `${tenantId}:${clientId}` → PublicClientApplication
-    this.pendingLogins = new Map(); // account.name → device-code info
+    this.pendingLogins = new Map(); // account.name → promise of the device-code info, set before the request is made (ML-033 Low hh)
   }
 
   _cachePlugin() {
@@ -224,8 +224,15 @@ export class Ms365Auth {
       rejectCode = rej;
     });
 
-    const loginPromise = app
-      .acquireTokenByDeviceCode({
+    // Recorded before the request is made, so a second call while it is outstanding gets this promise and starts no second sign-in.
+    // Cleared when the flow ends, and before a failure is passed on, so a caller that retries on the error finds nothing pending.
+    this.pendingLogins.set(account.name, codeReady);
+    const clear = () => {
+      if (this.pendingLogins.get(account.name) === codeReady) this.pendingLogins.delete(account.name);
+    };
+
+    const loginPromise = (async () =>
+      app.acquireTokenByDeviceCode({
         scopes,
         deviceCodeCallback: (resp) => {
           resolveCode({
@@ -237,21 +244,18 @@ export class Ms365Auth {
             message: resp.message,
           });
         },
-      })
+      }))()
       .then(() => true)
       .catch((err) => {
+        clear();
         rejectCode(err); // surfaces if the flow fails before a code is issued
         throw err;
       })
-      .finally(() => {
-        this.pendingLogins.delete(account.name);
-      });
+      .finally(clear);
 
     // Don't leave unhandled rejections if no one awaits the background promise.
     loginPromise.catch(() => {});
 
-    const codeInfo = await codeReady;
-    this.pendingLogins.set(account.name, codeInfo);
-    return codeInfo;
+    return codeReady;
   }
 }

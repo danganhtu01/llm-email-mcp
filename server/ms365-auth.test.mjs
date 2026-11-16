@@ -1,6 +1,6 @@
 // ms365-auth.test.mjs — the optional per-account `signInUser`: the username the Microsoft 365 sign-in is cached under, when it is not
 // the mailbox's own address (an alias or a shared mailbox; mail-assistant ML-033 item i), and its Lows x (login_accounts), y (the
-// Graph refusal's rule) and z (a padded or blank value).
+// Graph refusal's rule) and z (a padded or blank value); and, at the end, that one account has one device login at a time (Low hh).
 //
 // Run from server/: node --test ms365-auth.test.mjs
 // Nothing here reaches Microsoft, a mail server, a token cache or a credential: the MSAL application of each Ms365Auth is a stand-in that
@@ -188,3 +188,110 @@ test('index.js refuses ms365_login_graph for an account that signs in as another
   assert.ok(login > refusal, 'the device login starts only after the refusal check');
   assert.match(source, /import \{[^}]*\bgraphMailboxRefusal\b[^}]*\} from '\.\/ms365-auth\.js'/, 'index.js imports it');
 });
+
+// ── one device login at a time for an account (ML-033 Low hh) ────────────────────────────────────────────────────────────────
+// A stand-in for the MSAL application whose device-code request stays outstanding until the test settles it: `requests` holds one
+// entry for each request made (pushed as it is made, so the count is exact the moment a call returns), each with issue(code) (the code
+// arrives: the callback runs), finish() (the sign-in completes) and fail(err) (the request fails).
+function heldApp() {
+  const requests = [];
+  return {
+    requests,
+    acquireTokenByDeviceCode: ({ scopes, deviceCodeCallback }) =>
+      new Promise((resolve, reject) => {
+        requests.push({
+          scopes,
+          issue: (code) => deviceCodeCallback({ userCode: code, verificationUri: 'https://example.invalid/devicelogin', expiresIn: 900, message: 'placeholder' }),
+          finish: () => resolve({}),
+          fail: reject,
+        });
+      }),
+  };
+}
+function authWithHeldApp() {
+  const auth = new Ms365Auth('/nonexistent/ms365-token-cache.json');
+  const app = heldApp();
+  auth.apps.set(`common:${CLIENT}`, app);
+  return { auth, app };
+}
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test('concurrent device logins for one account make one request and get the same code, and a call after it finishes starts a new one', async () => {
+  const { auth, app } = authWithHeldApp();
+  const first = auth.beginDeviceLogin(account());
+  const second = auth.beginDeviceLogin(account());
+  const graph = auth.beginDeviceLogin(account(), ['placeholder-other-scope']);
+  assert.equal(app.requests.length, 1, 'one request is made, though no code has come back when the second and third calls arrive');
+  app.requests[0].issue('CODE-ONE');
+  const [a, b, c] = await Promise.all([first, second, graph]);
+  assert.equal(a.userCode, 'CODE-ONE');
+  assert.equal(b, a, 'the second call got the first one\'s code info itself');
+  assert.equal(c, a, 'and so did a call for other scopes, as for a login already pending');
+  assert.equal(await auth.beginDeviceLogin(account()), a, 'a call after the code came, while the sign-in is pending, gets it too');
+  assert.equal(app.requests.length, 1);
+  app.requests[0].finish();
+  await tick();
+  assert.equal(auth.pendingLogins.size, 0, 'a finished sign-in leaves nothing pending');
+  const again = auth.beginDeviceLogin(account());
+  assert.equal(app.requests.length, 2, 'a later call starts a new sign-in');
+  app.requests[1].issue('CODE-TWO');
+  assert.equal((await again).userCode, 'CODE-TWO');
+});
+
+test('device logins for two accounts are separate: each has its own request and its own code', async () => {
+  const { auth, app } = authWithHeldApp();
+  const one = auth.beginDeviceLogin(account({ name: 'One' }));
+  const two = auth.beginDeviceLogin(account({ name: 'Two' }));
+  assert.equal(app.requests.length, 2);
+  app.requests[1].issue('CODE-FOR-TWO');
+  app.requests[0].issue('CODE-FOR-ONE');
+  assert.equal((await one).userCode, 'CODE-FOR-ONE');
+  assert.equal((await two).userCode, 'CODE-FOR-TWO');
+});
+
+test('a failed device-code request leaves nothing pending: each waiting call gets the error, and a later call tries again', async () => {
+  const { auth, app } = authWithHeldApp();
+  let pendingWhenFirstSawIt;
+  const first = auth.beginDeviceLogin(account()).catch((e) => {
+    pendingWhenFirstSawIt = auth.pendingLogins.size;
+    return e;
+  });
+  const second = auth.beginDeviceLogin(account()).catch((e) => e);
+  assert.equal(app.requests.length, 1, 'both calls wait on one request');
+  assert.equal(auth.pendingLogins.size, 1);
+  app.requests[0].fail(new Error('placeholder: device code refused'));
+  const [e1, e2] = await Promise.all([first, second]);
+  assert.match(e1.message, /device code refused/);
+  assert.match(e2.message, /device code refused/);
+  assert.equal(pendingWhenFirstSawIt, 0, 'nothing is pending by the time the first caller sees the error, so a retry on it starts a new request');
+  assert.equal(auth.pendingLogins.size, 0);
+  const retry = auth.beginDeviceLogin(account());
+  assert.equal(app.requests.length, 2, 'a later call makes a new request');
+  app.requests[1].issue('CODE-RETRY');
+  assert.equal((await retry).userCode, 'CODE-RETRY');
+});
+
+test('a sign-in that fails after its code was issued also leaves nothing pending, and the next call starts a new one', async () => {
+  const { auth, app } = authWithHeldApp();
+  const login = auth.beginDeviceLogin(account());
+  app.requests[0].issue('CODE-ONE');
+  assert.equal((await login).userCode, 'CODE-ONE');
+  assert.equal(auth.pendingLogins.size, 1, 'pending while the user has not approved');
+  app.requests[0].fail(new Error('placeholder: code expired'));
+  await tick();
+  assert.equal(auth.pendingLogins.size, 0);
+  const next = auth.beginDeviceLogin(account());
+  assert.equal(app.requests.length, 2);
+  app.requests[1].issue('CODE-TWO');
+  assert.equal((await next).userCode, 'CODE-TWO');
+});
+
+test('a device-code request that throws at once, before a promise exists, leaves nothing pending either', async () => {
+  const { auth, app } = authWithHeldApp();
+  app.acquireTokenByDeviceCode = () => {
+    throw new Error('placeholder: refused at once');
+  };
+  await assert.rejects(auth.beginDeviceLogin(account()), /refused at once/);
+  assert.equal(auth.pendingLogins.size, 0);
+});
+

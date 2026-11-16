@@ -17,9 +17,9 @@ standard IMAP server.
 | [`server/vault.js`](server/vault.js) | The OS keychain credential store |
 | [`server/test-live.mjs`](server/test-live.mjs), [`server/test-newtools.mjs`](server/test-newtools.mjs), [`server/test-vault.mjs`](server/test-vault.mjs), [`server/test-writetools.mjs`](server/test-writetools.mjs) | Tests |
 | [`server/m365-ipv6.test.mjs`](server/m365-ipv6.test.mjs) | Tests of the IPv6 pin, no network: `cd server && node --test m365-ipv6.test.mjs` |
-| [`server/ms365-auth.test.mjs`](server/ms365-auth.test.mjs) | Tests of the per-account `signInUser` (the cached sign-in is found by it, not by `user`; a padded value is trimmed, a blank one not set; `login_accounts` lists it; `ms365_login_graph` is refused for an account that signs in as another address than its mailbox), stand-in cache, no network: `cd server && node --test ms365-auth.test.mjs` |
+| [`server/ms365-auth.test.mjs`](server/ms365-auth.test.mjs) | Tests of the per-account `signInUser` (the cached sign-in is found by it, not by `user`; a padded value is trimmed, a blank one not set; `login_accounts` lists it; `ms365_login_graph` is refused for an account that signs in as another address than its mailbox; one device login at a time per account), stand-in cache, no network: `cd server && node --test ms365-auth.test.mjs` |
 | [`server/imap-client.test.mjs`](server/imap-client.test.mjs) | Tests that `mark_read_graph` is refused for an account whose `signInUser` is not its `user`, before any token or network call, stand-ins only: `cd server && node --test imap-client.test.mjs` |
-| [`server/vault.test.mjs`](server/vault.test.mjs), [`server/http-guard.test.mjs`](server/http-guard.test.mjs), [`server/ms365-auth-failure.test.mjs`](server/ms365-auth-failure.test.mjs), [`server/imap-guards.test.mjs`](server/imap-guards.test.mjs) | Tests of the vault (`lookup`, with a stand-in keyring Entry), the HTTP refusals ([`server/http-guard.js`](server/http-guard.js): no start off loopback without a token, 401, 403, 404), the token cache and a refused refresh, and the credential, delete, move and flag refusals; stand-ins only, no network (they import [`server/test-env.mjs`](server/test-env.mjs) first, which is not a test) |
+| [`server/vault.test.mjs`](server/vault.test.mjs), [`server/http-guard.test.mjs`](server/http-guard.test.mjs), [`server/ms365-auth-failure.test.mjs`](server/ms365-auth-failure.test.mjs), [`server/imap-guards.test.mjs`](server/imap-guards.test.mjs) | Tests of the vault (`lookup`, with a stand-in keyring Entry), the HTTP refusals ([`server/http-guard.js`](server/http-guard.js): no start off loopback without a token, no token and a Host or Origin that is not loopback, 401, 403, 404), the token cache and a refused refresh, and the credential, delete, move and flag refusals; stand-ins only, no network (they import [`server/test-env.mjs`](server/test-env.mjs) first, which is not a test) |
 | [`server/no-keyring.mjs`](server/no-keyring.mjs), [`server/keyring-guard.test.mjs`](server/keyring-guard.test.mjs) | Keep every test off the real keyring: `no-keyring.mjs` (not a test; `test-env.mjs` imports it, as do `imap-client.test.mjs` and `m365-ipv6.test.mjs`) puts a refusing stand-in where `@napi-rs/keyring` would load, so a vault built without a stand-in Entry is refused and recorded, and a test file that did that fails at exit; `keyring-guard.test.mjs` proves the stand-in is the one tests see, and that a file with a refused call left behind exits 1 (in a child process with only `PATH`, `HOME` and the test service), and scans every `*.test.mjs` for a `CredentialVault` built without an Entry, a direct import of the real keyring, and a load of `vault.js`, `imap-client.js` or `index.js` before the guard: `cd server && node --test keyring-guard.test.mjs` |
 | [`docker/test-node.Dockerfile`](docker/test-node.Dockerfile) | Runs every `server/*.test.mjs` node test file in an image build on corsair, as a non-root user, the report kept in the image (its header has the command) |
 | [`server/package.json`](server/package.json), [`server/package-lock.json`](server/package-lock.json) | Node dependencies |
@@ -137,7 +137,7 @@ MCP_HTTP_PORT=3939 node server/index.js
 | `MCP_HTTP_PORT` | *(unset → stdio)* | Port to listen on. Setting it enables HTTP mode. |
 | `MCP_HTTP_HOST` | `127.0.0.1` | Bind address. Keep it loopback: a host that is not loopback with no `MCP_HTTP_TOKEN` is refused at start (exit 1). |
 | `MCP_HTTP_PATH` | `/mcp` | URL path for the MCP endpoint. |
-| `MCP_HTTP_TOKEN` | *(none)* | If set, every request must send `Authorization: Bearer <token>`. |
+| `MCP_HTTP_TOKEN` | *(none)* | If set, every request must send `Authorization: Bearer <token>`. With none, a request whose `Host` is not `localhost`, `127.0.0.1` or `[::1]` on this port (or no port), or whose `Origin` is not loopback or `MCP_HTTP_ALLOW_ORIGIN`, gets 403 (DNS rebinding); a tunnel to another local port needs a token. |
 | `MCP_HTTP_ALLOW_ORIGIN` | *(none → CORS off)* | Set to a specific origin to enable CORS for it. |
 
 On Windows, copy [`start-http-server.vbs.example`](start-http-server.vbs.example)
@@ -285,7 +285,8 @@ Sending uses SMTP, which is separate from the IMAP read path:
   for an `SMTP.Send` token from the cached sign-in and, if that fails, returns the
   "not signed in" error. For such an account run `ms365_login`, which starts a
   device-code sign-in for both scopes, unless one is already pending for the
-  account: it then returns that one (even one opened by `ms365_login_graph`,
+  account (or is still asking Microsoft for its code, as when two calls come at
+  once): it then returns that one (even one opened by `ms365_login_graph`,
   whose consent is for Graph alone), so call `ms365_login` again once that one
   is approved or has expired. (Also add the delegated
   **SMTP.Send** permission to your Azure app registration alongside
