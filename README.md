@@ -283,8 +283,11 @@ Sending uses SMTP, which is separate from the IMAP read path:
   `SMTP.Send` was added:** it skips any account whose IMAP token still refreshes
   silently (`already_signed_in`), so it requests no new consent. `send_email` asks
   for an `SMTP.Send` token from the cached sign-in and, if that fails, returns the
-  "not signed in" error. For such an account run `ms365_login`, which always
-  starts a new device-code sign-in for both scopes. (Also add the delegated
+  "not signed in" error. For such an account run `ms365_login`, which starts a
+  device-code sign-in for both scopes, unless one is already pending for the
+  account: it then returns that one (even one opened by `ms365_login_graph`,
+  whose consent is for Graph alone), so call `ms365_login` again once that one
+  is approved or has expired. (Also add the delegated
   **SMTP.Send** permission to your Azure app registration alongside
   IMAP.AccessAsUser.All.) SMTP host defaults to `smtp.office365.com:587` (STARTTLS).
 - **Password / plain IMAP accounts:** SMTP host defaults to the account's IMAP
@@ -367,7 +370,7 @@ would then refuse.
 | `create_draft` | Save a composed message to the Drafts folder without sending |
 | `add_account` | Add a new Microsoft 365 (SSO) or IMAP account to `accounts.json` |
 | `login_accounts` | Sign in every Microsoft 365 account that isn't authenticated yet; lists each one's mailbox (`user`) and the address to sign in with (`signInUser`) |
-| `ms365_login` | Start Microsoft 365 SSO (device-code flow) for one OAuth2 account |
+| `ms365_login` | Start Microsoft 365 SSO (device-code flow) for one OAuth2 account, or return the sign-in already pending for it |
 | `set_credential` | Store an account's password securely in the OS keychain |
 | `list_credentials` | Show how each account authenticates (never reveals passwords) |
 | `test_credential` | Verify an account can actually log in with its stored credential |
