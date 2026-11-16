@@ -17,6 +17,8 @@ standard IMAP server.
 | [`server/vault.js`](server/vault.js) | The OS keychain credential store |
 | [`server/test-live.mjs`](server/test-live.mjs), [`server/test-newtools.mjs`](server/test-newtools.mjs), [`server/test-vault.mjs`](server/test-vault.mjs), [`server/test-writetools.mjs`](server/test-writetools.mjs) | Tests |
 | [`server/m365-ipv6.test.mjs`](server/m365-ipv6.test.mjs) | Tests of the IPv6 pin, no network: `cd server && node --test m365-ipv6.test.mjs` |
+| [`server/ms365-auth.test.mjs`](server/ms365-auth.test.mjs) | Tests of the per-account `signInUser` (the cached sign-in is found by it, not by `user`), stand-in cache, no network: `cd server && node --test ms365-auth.test.mjs` |
+| [`docker/test-node.Dockerfile`](docker/test-node.Dockerfile) | Runs both node test files in an image build on corsair, as a non-root user, the report kept in the image (its header has the command) |
 | [`server/package.json`](server/package.json), [`server/package-lock.json`](server/package-lock.json) | Node dependencies |
 | [`skills/email-report/SKILL.md`](skills/email-report/SKILL.md), [`skills/reply-suggestion/SKILL.md`](skills/reply-suggestion/SKILL.md), [`skills/email-reminders/SKILL.md`](skills/email-reminders/SKILL.md) | The plugin's skills (§ Skills) |
 | [`.claude-plugin/plugin.json`](.claude-plugin/plugin.json), [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) | The plugin and its local marketplace |
@@ -66,6 +68,7 @@ Edit `accounts.json` — add one entry per mailbox. Each entry needs:
 | `secure` | `true` for SSL/TLS (recommended)                 |
 | `user`   | Your email address (or `DOMAIN\username` for on-prem Exchange) |
 | `pass`   | *(optional)* password or app password — **better to store it in the keychain instead, see below** |
+| `signInUser` | *(optional, Microsoft 365 only)* the address you sign in with, when it is not `user` (an alias or a shared mailbox); see "Microsoft 365 / Exchange Online — SSO" below |
 
 You can have up to 8+ accounts — just add more entries to the array.
 
@@ -234,6 +237,14 @@ warning above). To set up Exchange Online SSO:
 - In `accounts.json`, set `"authType": "oauth2"` and supply `clientId` /
   `tenantId` instead of `pass`. See the "Microsoft 365" entry in
   `accounts.example.json`.
+- **A mailbox that is an alias or a shared mailbox** (you sign in with another
+  address than its `user`): add `"signInUser": "<the address you sign in with>"`.
+  The server then finds the cached sign-in by that username (case does not
+  matter) instead of by `user`, and `ms365_login` asks you to sign in as it.
+  IMAP and SMTP still log in as `user`. An account without the field, or with an
+  empty or non-string value, behaves as before. The device-code request takes no
+  login hint, so sign in with exactly that address. See "Shared mailbox
+  Microsoft 365" in `accounts.example.json`.
 
 **One-time Azure setup:**
 1. Go to the [Azure / Entra portal](https://entra.microsoft.com) → **App registrations** → **New registration**. Give it a name; leave redirect URI blank.

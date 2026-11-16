@@ -11,6 +11,18 @@
     "tenantId": "common"
   },
   {
+    "_comment": "Microsoft 365 mailbox that is not the address you sign in with (an alias, or a shared mailbox). 'user' is the mailbox: IMAP and SMTP log in as it. The optional 'signInUser' is the address you sign in with at ms365_login, the username the sign-in is cached under; the server finds the cached sign-in by it instead of by 'user'. Leave it out when you sign in with the mailbox's own address, as in the entry above (then nothing changes).",
+    "name": "Shared mailbox Microsoft 365",
+    "host": "outlook.office365.com",
+    "port": 993,
+    "secure": true,
+    "user": "shared@example.invalid",
+    "signInUser": "you@example.invalid",
+    "authType": "oauth2",
+    "clientId": "00000000-0000-0000-0000-000000000000",
+    "tenantId": "common"
+  },
+  {
     "_comment": "Microsoft Exchange / Outlook with a legacy app password (only works where basic auth is still permitted).",
     "name": "Work Exchange (password)",
     "host": "outlook.office365.com",
