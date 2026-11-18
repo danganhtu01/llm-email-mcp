@@ -25,8 +25,8 @@ export function isLoopbackHost(host) {
 
 // The refusal text when the HTTP transport may not start with `host`, `token` and `allowedOrigin` (MCP_HTTP_HOST, MCP_HTTP_TOKEN and
 // MCP_HTTP_ALLOW_ORIGIN as index.js read them), or null when it may. With no token (nothing but whitespace is none), first refuse a
-// host that is not loopback: it would serve every mail and credential tool to the network. Then refuse allowedOrigin "*", even on
-// loopback: it would let any web page reach the tools.
+// host that is not loopback: it would serve every mail and credential tool to the network. Then refuse allowedOrigin "*" or "null", even on
+// loopback: either would let any web page reach the tools ("null" is what a sandboxed or file: page sends).
 export function httpStartRefusal(host, token, allowedOrigin) {
   if (typeof token === 'string' && token.trim() !== '') return null;
   if (!isLoopbackHost(host)) {
@@ -79,7 +79,7 @@ const forbidden = (message) => ({ status: 403, body: { jsonrpc: '2.0', error: { 
 // The order is the order of those checks: a request without the token never learns whether its path exists. With a token set the
 // first two do not run: the token is what keeps out a page that does not know it (a rebinding page cannot), and a server bound off
 // loopback with a token is allowed to start, whose Host is the machine's own name and no loopback one.
-// Startup refuses allowedOrigin "*" without a token; the Origin check also refuses arbitrary origins as defence in depth.
+// Startup refuses allowedOrigin "*" and "null" without a token; the Origin check also refuses arbitrary origins as defence in depth.
 export function httpGate({ method, authorization, url, hostHeader, origin }, { allowedToken, allowedOrigin, mcpPath, host, port }) {
   if (!allowedToken) {
     if (!isLoopbackHostHeader(hostHeader, port)) return forbidden('Forbidden host');

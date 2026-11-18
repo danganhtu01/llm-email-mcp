@@ -944,8 +944,8 @@ if (httpPort) {
   const allowedToken = process.env.MCP_HTTP_TOKEN || '';
   const allowedOrigin = process.env.MCP_HTTP_ALLOW_ORIGIN || '';
 
-  // With no token, refuse a host that is not loopback first (ML-036), then a wildcard origin that would let any web page reach
-  // the tools. The decision is httpStartRefusal's (http-guard.js); exit 1 with its text on stderr.
+  // With no token, refuse a host that is not loopback first (ML-036), then an origin of "*" or "null" that would let any web
+  // page reach the tools. The decision is httpStartRefusal's (http-guard.js); exit 1 with its text on stderr.
   const startRefusal = httpStartRefusal(host, allowedToken, allowedOrigin);
   if (startRefusal) {
     process.stderr.write(`[claude-email] ${startRefusal}\n`);
