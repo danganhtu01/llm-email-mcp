@@ -63,6 +63,43 @@ test('httpStartRefusal: a token that is not a string is no token', () => {
   for (const token of [0, 5, true, {}, ['x']]) assert.equal(typeof httpStartRefusal('0.0.0.0', token), 'string', JSON.stringify(token));
 });
 
+test('httpStartRefusal: wildcard origins need a token even on loopback, and the non-loopback refusal comes first', () => {
+  for (const host of ['127.0.0.1', 'localhost', '[::1]']) {
+    for (const token of [undefined, '', '   ', '\t\n', null]) {
+      const refusal = httpStartRefusal(host, token, '*');
+      assert.equal(typeof refusal, 'string', `${host} with ${JSON.stringify(token) ?? 'undefined'}`);
+      assert.match(refusal, /^Refusing to start the HTTP server/);
+      assert.match(refusal, /MCP_HTTP_ALLOW_ORIGIN "\*"/);
+      assert.match(refusal, /no MCP_HTTP_TOKEN/);
+      assert.match(refusal, /any web page reach the tools/);
+      assert.match(refusal, /Set MCP_HTTP_TOKEN or name one origin/);
+      assert.equal(httpStartRefusal(host, token, 'https://example.invalid'), null);
+      assert.equal(httpStartRefusal(host, token, ''), null);
+    }
+    assert.equal(httpStartRefusal(host, TOKEN, '*'), null);
+    assert.equal(httpStartRefusal(host, ` ${TOKEN} `, '*'), null, 'a token with non-whitespace starts');
+  }
+  for (const token of [undefined, '', '   ', '\t\n', null]) {
+    assert.equal(
+      httpStartRefusal('0.0.0.0', token, '*'),
+      'Refusing to start the HTTP server: MCP_HTTP_HOST is "0.0.0.0", which is not a loopback address, and MCP_HTTP_TOKEN is not set. ' +
+        'Set MCP_HTTP_TOKEN to a secret (clients then send "Authorization: Bearer <token>"), or bind to 127.0.0.1.',
+      'the existing non-loopback refusal text takes precedence over the wildcard refusal'
+    );
+  }
+  assert.equal(httpStartRefusal('0.0.0.0', TOKEN, '*'), null);
+});
+
+test('httpStartRefusal: the origin "null" (a sandboxed or file: page) needs a token like "*", in any case or padding', () => {
+  for (const origin of ['null', 'NULL', ' null ', 'Null']) {
+    const refusal = httpStartRefusal('127.0.0.1', '', origin);
+    assert.equal(typeof refusal, 'string', JSON.stringify(origin));
+    assert.ok(refusal.includes(`MCP_HTTP_ALLOW_ORIGIN "${origin}"`), JSON.stringify(origin));
+    assert.equal(httpStartRefusal('127.0.0.1', TOKEN, origin), null, 'a token starts');
+  }
+  assert.equal(httpStartRefusal('127.0.0.1', '', 'https://null.example'), null, 'an origin that only contains null starts');
+});
+
 // ── OPTIONS ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 test('httpGate: OPTIONS is 403 when no CORS origin is allowed, with no body, token or not', () => {
   assert.deepEqual(httpGate(request({ method: 'OPTIONS' }), config()), { status: 403 });
@@ -206,14 +243,19 @@ test('httpGate: with no token, an Origin that is not loopback is 403 even from a
   }
 });
 
-test('httpGate: with no token, the Origin that MCP_HTTP_ALLOW_ORIGIN names is let through (and its preflight is 204), any other is 403, and "*" allows all', () => {
+test('httpGate: with no token, a named Origin is let through (and its preflight is 204), but "*" does not allow other origins; with a token it is unchanged', () => {
   const cfg = config({ allowedOrigin: 'https://example.invalid' });
   assert.equal(httpGate(request({ origin: 'https://example.invalid' }), cfg), null);
   assert.deepEqual(httpGate(request({ method: 'OPTIONS', origin: 'https://example.invalid' }), cfg), { status: 204 });
   assert.deepEqual(httpGate(request({ origin: 'https://other.invalid' }), cfg), FORBIDDEN_ORIGIN);
   assert.equal(httpGate(request({ origin: 'http://localhost:3000' }), cfg), null);
-  assert.equal(httpGate(request({ origin: 'https://other.invalid' }), config({ allowedOrigin: '*' })), null);
+  assert.deepEqual(httpGate(request({ origin: 'https://other.invalid' }), config({ allowedOrigin: '*' })), FORBIDDEN_ORIGIN);
+  assert.deepEqual(httpGate(request({ method: 'OPTIONS', origin: 'https://other.invalid' }), config({ allowedOrigin: '*' })), FORBIDDEN_ORIGIN);
   assert.deepEqual(httpGate(request({ hostHeader: 'rebind.example', origin: 'https://other.invalid' }), config({ allowedOrigin: '*' })), FORBIDDEN_HOST, '"*" does not open the Host check');
+  const tokenCfg = config({ allowedOrigin: '*', allowedToken: TOKEN });
+  assert.equal(httpGate(request({ origin: 'https://other.invalid', authorization: `Bearer ${TOKEN}` }), tokenCfg), null);
+  assert.deepEqual(httpGate(request({ origin: 'https://other.invalid' }), tokenCfg), UNAUTHORIZED);
+  assert.deepEqual(httpGate(request({ method: 'OPTIONS', origin: 'https://other.invalid' }), tokenCfg), { status: 204 });
 });
 
 test('isLoopbackOrigin: http or https on a loopback name, any port; nothing else', () => {
@@ -238,10 +280,12 @@ test('index.js imports the two decisions from http-guard.js', () => {
 });
 
 test('index.js refuses to start, exit 1 with the text on stderr, before it builds the server or listens', () => {
-  const refusal = httpBranch.indexOf('httpStartRefusal(host, allowedToken)');
+  const refusal = httpBranch.indexOf('httpStartRefusal(host, allowedToken, allowedOrigin)');
   const create = httpBranch.indexOf('createHttpServer(async');
   const listen = httpBranch.indexOf('httpServer.listen(');
-  assert.ok(refusal > 0, 'the HTTP branch asks httpStartRefusal with the host and the token it read');
+  assert.ok(refusal > 0, 'the HTTP branch asks httpStartRefusal with the host, token and allowed origin it read');
+  const origin = httpBranch.indexOf("const allowedOrigin = process.env.MCP_HTTP_ALLOW_ORIGIN || '';");
+  assert.ok(origin > 0 && origin < refusal, 'the allowed origin is read before the refusal');
   assert.ok(create > refusal && listen > refusal, 'before the server is created and before it listens');
   const block = httpBranch.slice(refusal, create);
   assert.match(block, /if \(startRefusal\) \{[^}]*process\.stderr\.write\([^)]*startRefusal[^)]*\);[^}]*process\.exit\(1\);[^}]*\}/, 'a non-empty refusal is written and exits 1');
@@ -254,13 +298,20 @@ test('index.js reads the host (default 127.0.0.1) and the token from the environ
 });
 
 test('index.js answers OPTIONS, the bearer check and the path through httpGate, with the config it read, and by no check of its own', () => {
-  assert.match(httpBranch, /httpGate\(\s*\{ method: req\.method, authorization: req\.headers\['authorization'\], url: req\.url, hostHeader: req\.headers\.host, origin: req\.headers\.origin \},\s*\{ allowedToken, allowedOrigin, mcpPath, host, port: Number\(httpPort\) \}\s*\)/);
+  assert.match(httpBranch, /httpGate\(\s*\{ method: req\.method, authorization: req\.headers\['authorization'\], url: req\.url, hostHeader: req\.headers\.host, origin: req\.headers\.origin \},\s*\{ allowedToken, allowedOrigin, mcpPath, host, port: boundPort \}\s*\)/);
   assert.doesNotMatch(httpBranch, /Unauthorized|Not found|Bearer \$\{|req\.method === 'OPTIONS'|pathname !==/, 'no 401, 404 or OPTIONS answer is built by hand');
   const gate = httpBranch.indexOf('httpGate(');
   const transport = httpBranch.indexOf('new StreamableHTTPServerTransport(');
   assert.ok(gate > 0 && transport > gate, 'the gate answers before the MCP transport is built');
   assert.match(httpBranch.slice(gate, transport), /if \(early && early\.body\) \{[\s\S]*?res\.writeHead\(early\.status[\s\S]*?return;/, 'a gate answer with a body is sent, and the request goes no further');
   assert.match(httpBranch.slice(gate, transport), /if \(early\) \{\s*res\.writeHead\(early\.status\);\s*res\.end\(\);\s*return;/, 'and one without a body is sent, and the request goes no further');
+});
+
+test('index.js uses and logs the actual bound port, including when MCP_HTTP_PORT is 0', () => {
+  const initial = httpBranch.indexOf('let boundPort = Number(httpPort);');
+  const create = httpBranch.indexOf('createHttpServer(async');
+  assert.ok(initial > 0 && initial < create, 'boundPort is initialized before the request handler is created');
+  assert.match(httpBranch, /httpServer\.listen\(Number\(httpPort\), host, \(\) => \{\s*boundPort = httpServer\.address\(\)\.port;\s*process\.stderr\.write\(\s*`\[claude-email\] HTTP MCP server listening at http:\/\/\$\{host\}:\$\{boundPort\}\$\{mcpPath\}\\n`\s*\);\s*\}\);/, 'the listen callback sets the bound port before logging that port');
 });
 
 test('index.js sets a CORS header only when an origin is allowed: there is none by default', () => {

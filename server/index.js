@@ -944,14 +944,15 @@ if (httpPort) {
   const allowedToken = process.env.MCP_HTTP_TOKEN || '';
   const allowedOrigin = process.env.MCP_HTTP_ALLOW_ORIGIN || '';
 
-  // A host that is not loopback with no token does not start (ML-036): it would serve every tool to the network. The decision is
-  // httpStartRefusal's (http-guard.js); exit 1 with its text on stderr.
-  const startRefusal = httpStartRefusal(host, allowedToken);
+  // With no token, refuse a host that is not loopback first (ML-036), then an origin of "*" or "null" that would let any web
+  // page reach the tools. The decision is httpStartRefusal's (http-guard.js); exit 1 with its text on stderr.
+  const startRefusal = httpStartRefusal(host, allowedToken, allowedOrigin);
   if (startRefusal) {
     process.stderr.write(`[claude-email] ${startRefusal}\n`);
     process.exit(1);
   }
 
+  let boundPort = Number(httpPort);
   const httpServer = createHttpServer(async (req, res) => {
     if (allowedOrigin) {
       res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
@@ -969,7 +970,7 @@ if (httpPort) {
       // (http-guard.js; http-guard.test.mjs).
       const early = httpGate(
         { method: req.method, authorization: req.headers['authorization'], url: req.url, hostHeader: req.headers.host, origin: req.headers.origin },
-        { allowedToken, allowedOrigin, mcpPath, host, port: Number(httpPort) }
+        { allowedToken, allowedOrigin, mcpPath, host, port: boundPort }
       );
       if (early && early.body) {
         res.writeHead(early.status, { 'content-type': 'application/json' });
@@ -1021,8 +1022,9 @@ if (httpPort) {
   });
 
   httpServer.listen(Number(httpPort), host, () => {
+    boundPort = httpServer.address().port;
     process.stderr.write(
-      `[claude-email] HTTP MCP server listening at http://${host}:${httpPort}${mcpPath}\n`
+      `[claude-email] HTTP MCP server listening at http://${host}:${boundPort}${mcpPath}\n`
     );
   });
 } else {

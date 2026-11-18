@@ -134,11 +134,11 @@ MCP_HTTP_PORT=3939 node server/index.js
 
 | Env var | Default | Purpose |
 |---|---|---|
-| `MCP_HTTP_PORT` | *(unset → stdio)* | Port to listen on. Setting it enables HTTP mode. |
+| `MCP_HTTP_PORT` | *(unset → stdio)* | Port to listen on. Setting it enables HTTP mode; `0` picks a free port, printed at start. |
 | `MCP_HTTP_HOST` | `127.0.0.1` | Bind address. Keep it loopback: a host that is not loopback with no `MCP_HTTP_TOKEN` is refused at start (exit 1). |
 | `MCP_HTTP_PATH` | `/mcp` | URL path for the MCP endpoint. |
 | `MCP_HTTP_TOKEN` | *(none)* | If set, every request must send `Authorization: Bearer <token>`. With none, a request whose `Host` is not `localhost`, `127.0.0.1` or `[::1]` on this port (or no port), or whose `Origin` is not loopback or `MCP_HTTP_ALLOW_ORIGIN`, gets 403 (DNS rebinding); a tunnel to another local port needs a token. |
-| `MCP_HTTP_ALLOW_ORIGIN` | *(none → CORS off)* | Set to a specific origin to enable CORS for it. |
+| `MCP_HTTP_ALLOW_ORIGIN` | *(none → CORS off)* | Set to a specific origin to enable CORS for it. `*` and `null` need `MCP_HTTP_TOKEN` (refused at start without one). |
 
 On Windows, copy [`start-http-server.vbs.example`](start-http-server.vbs.example)
 to `start-http-server.vbs`, fill in the path/port/token, and double-click it to
