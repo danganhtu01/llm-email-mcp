@@ -35,9 +35,10 @@ export function httpStartRefusal(host, token, allowedOrigin) {
       'Set MCP_HTTP_TOKEN to a secret (clients then send "Authorization: Bearer <token>"), or bind to 127.0.0.1.'
     );
   }
-  if (allowedOrigin === '*') {
+  // "null" is the Origin a sandboxed or file: page sends, so it opens the tools to any page as "*" does (seat Medium).
+  if (allowedOrigin === '*' || (typeof allowedOrigin === 'string' && allowedOrigin.trim().toLowerCase() === 'null')) {
     return (
-      'Refusing to start the HTTP server: MCP_HTTP_ALLOW_ORIGIN "*" with no MCP_HTTP_TOKEN would let any web page reach the tools. ' +
+      `Refusing to start the HTTP server: MCP_HTTP_ALLOW_ORIGIN "${allowedOrigin}" with no MCP_HTTP_TOKEN would let any web page reach the tools. ` +
       'Set MCP_HTTP_TOKEN or name one origin in MCP_HTTP_ALLOW_ORIGIN.'
     );
   }

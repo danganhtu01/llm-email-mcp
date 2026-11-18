@@ -90,6 +90,16 @@ test('httpStartRefusal: wildcard origins need a token even on loopback, and the 
   assert.equal(httpStartRefusal('0.0.0.0', TOKEN, '*'), null);
 });
 
+test('httpStartRefusal: the origin "null" (a sandboxed or file: page) needs a token like "*", in any case or padding', () => {
+  for (const origin of ['null', 'NULL', ' null ', 'Null']) {
+    const refusal = httpStartRefusal('127.0.0.1', '', origin);
+    assert.equal(typeof refusal, 'string', JSON.stringify(origin));
+    assert.ok(refusal.includes(`MCP_HTTP_ALLOW_ORIGIN "${origin}"`), JSON.stringify(origin));
+    assert.equal(httpStartRefusal('127.0.0.1', TOKEN, origin), null, 'a token starts');
+  }
+  assert.equal(httpStartRefusal('127.0.0.1', '', 'https://null.example'), null, 'an origin that only contains null starts');
+});
+
 // ── OPTIONS ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 test('httpGate: OPTIONS is 403 when no CORS origin is allowed, with no body, token or not', () => {
   assert.deepEqual(httpGate(request({ method: 'OPTIONS' }), config()), { status: 403 });
