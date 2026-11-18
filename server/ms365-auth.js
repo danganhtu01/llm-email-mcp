@@ -130,8 +130,10 @@ export class Ms365AuthRequiredError extends Error {
 }
 
 export class Ms365Auth {
-  constructor(cacheFile = DEFAULT_CACHE_FILE) {
+  constructor(cacheFile = DEFAULT_CACHE_FILE, { deviceCodeTimeoutMs = 60_000, loginTimeoutMs = null } = {}) {
     this.cacheFile = cacheFile;
+    this.deviceCodeTimeoutMs = deviceCodeTimeoutMs;
+    this.loginTimeoutMs = loginTimeoutMs;
     this.apps = new Map(); // key: `${tenantId}:${clientId}` → PublicClientApplication
     this.pendingLogins = new Map(); // account.name → promise of the device-code info, set before the request is made (ML-033 Low hh)
   }
@@ -230,11 +232,27 @@ export class Ms365Auth {
     const clear = () => {
       if (this.pendingLogins.get(account.name) === codeReady) this.pendingLogins.delete(account.name);
     };
+    let loginTimer;
+    let deviceCodeTimer = setTimeout(() => {
+      deviceCodeTimer = null;
+      clear();
+      rejectCode(new Error(`No device code came from Microsoft within ${this.deviceCodeTimeoutMs / 1000} seconds. Please try again.`));
+    }, this.deviceCodeTimeoutMs);
+    deviceCodeTimer.unref();
 
     const loginPromise = (async () =>
       app.acquireTokenByDeviceCode({
         scopes,
         deviceCodeCallback: (resp) => {
+          // A late callback may resolve an already settled promise, but must not start another timer.
+          if (deviceCodeTimer !== null) {
+            clearTimeout(deviceCodeTimer);
+            deviceCodeTimer = null;
+            // A code without a usable expiresIn gets the 15 minutes Microsoft gives: a NaN delay would fire at once and drop the login.
+            const expires = Number.isFinite(resp.expiresIn) && resp.expiresIn > 0 ? resp.expiresIn : 900;
+            loginTimer = setTimeout(clear, this.loginTimeoutMs ?? (expires + 60) * 1000);
+            loginTimer.unref();
+          }
           resolveCode({
             account: account.name,
             user: signInUserOf(account),
@@ -251,7 +269,12 @@ export class Ms365Auth {
         rejectCode(err); // surfaces if the flow fails before a code is issued
         throw err;
       })
-      .finally(clear);
+      .finally(() => {
+        clearTimeout(deviceCodeTimer);
+        deviceCodeTimer = null;
+        clearTimeout(loginTimer);
+        clear();
+      });
 
     // Don't leave unhandled rejections if no one awaits the background promise.
     loginPromise.catch(() => {});
