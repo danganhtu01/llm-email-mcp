@@ -208,13 +208,14 @@ function heldApp() {
       }),
   };
 }
-function authWithHeldApp() {
-  const auth = new Ms365Auth('/nonexistent/ms365-token-cache.json');
+function authWithHeldApp(options) {
+  const auth = new Ms365Auth('/nonexistent/ms365-token-cache.json', options);
   const app = heldApp();
   auth.apps.set(`common:${CLIENT}`, app);
   return { auth, app };
 }
 const tick = () => new Promise((resolve) => setImmediate(resolve));
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test('concurrent device logins for one account make one request and get the same code, and a call after it finishes starts a new one', async () => {
   const { auth, app } = authWithHeldApp();
@@ -293,5 +294,77 @@ test('a device-code request that throws at once, before a promise exists, leaves
   };
   await assert.rejects(auth.beginDeviceLogin(account()), /refused at once/);
   assert.equal(auth.pendingLogins.size, 0);
+});
+
+test('a request that never issues a device code times out and a later call starts a new request', async () => {
+  const { auth, app } = authWithHeldApp({ deviceCodeTimeoutMs: 20, loginTimeoutMs: 40 });
+  const rejected = assert.rejects(auth.beginDeviceLogin(account()), /No device code came from Microsoft within 0\.02 seconds\. Please try again\./);
+  // Keep the test alive while the production timer is unreferenced; also bound the regression's wait.
+  await wait(40);
+  assert.equal(auth.pendingLogins.size, 0);
+  await rejected;
+  const second = auth.beginDeviceLogin(account());
+  assert.equal(app.requests.length, 2);
+  app.requests[1].issue('CODE-RETRY');
+  assert.equal((await second).userCode, 'CODE-RETRY');
+  app.requests[1].finish();
+  app.requests[0].finish();
+  await tick();
+});
+
+test('a request that issues a code but never finishes releases the pending login after its cap', async () => {
+  const { auth, app } = authWithHeldApp({ deviceCodeTimeoutMs: 20, loginTimeoutMs: 40 });
+  const first = auth.beginDeviceLogin(account());
+  app.requests[0].issue('CODE-ONE');
+  assert.equal((await first).userCode, 'CODE-ONE');
+  assert.equal(auth.pendingLogins.size, 1);
+  await wait(60);
+  assert.equal(auth.pendingLogins.size, 0);
+  const second = auth.beginDeviceLogin(account());
+  assert.equal(app.requests.length, 2);
+  const pending = auth.pendingLogins.get(account().name);
+  app.requests[0].finish();
+  await tick();
+  assert.equal(auth.pendingLogins.get(account().name), pending, 'the old flow cannot clear the new login');
+  app.requests[1].issue('CODE-TWO');
+  assert.equal((await second).userCode, 'CODE-TWO');
+  app.requests[1].finish();
+  await tick();
+});
+
+test('a device login that finishes before either timeout stays cleared after both deadlines', async () => {
+  const { auth, app } = authWithHeldApp({ deviceCodeTimeoutMs: 20, loginTimeoutMs: 40 });
+  const login = auth.beginDeviceLogin(account());
+  app.requests[0].issue('CODE-DONE');
+  assert.equal((await login).userCode, 'CODE-DONE');
+  app.requests[0].finish();
+  await tick();
+  assert.equal(auth.pendingLogins.size, 0);
+  // node:test also reports any unhandled rejection during this wait as a failure.
+  await wait(60);
+  assert.equal(auth.pendingLogins.size, 0);
+  assert.equal(app.requests.length, 1);
+});
+
+test('a late callback after the no-code timeout cannot supply or clear a newer login', async () => {
+  const { auth, app } = authWithHeldApp({ deviceCodeTimeoutMs: 20, loginTimeoutMs: 40 });
+  const rejected = assert.rejects(auth.beginDeviceLogin(account()), /No device code came from Microsoft within 0\.02 seconds\. Please try again\./);
+  await wait(40);
+  assert.equal(auth.pendingLogins.size, 0);
+  await rejected;
+  const second = auth.beginDeviceLogin(account());
+  assert.equal(app.requests.length, 2);
+  const pending = auth.pendingLogins.get(account().name);
+  let secondResolved = false;
+  second.then(() => { secondResolved = true; });
+  app.requests[0].issue('CODE-TOO-LATE');
+  app.requests[0].finish();
+  await tick();
+  assert.equal(secondResolved, false, 'the second caller still waits for its own code');
+  assert.equal(auth.pendingLogins.get(account().name), pending, 'late completion preserves the newer entry');
+  app.requests[1].issue('CODE-NEW');
+  assert.equal((await second).userCode, 'CODE-NEW');
+  app.requests[1].finish();
+  await tick();
 });
 
