@@ -5,7 +5,7 @@
 // Run from server/: node --test ms365-auth.test.mjs
 // Nothing here reaches Microsoft, a mail server, a token cache or a credential: the MSAL application of each Ms365Auth is a stand-in that
 // answers from a list of cached usernames given by the test, and the cache file named below is never opened.
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Ms365Auth, Ms365AuthRequiredError, signInUserOf, loginEntry, loginInstructions, graphMailboxRefusal } from './ms365-auth.js';
@@ -383,4 +383,26 @@ test('a code without expiresIn keeps its pending login rather than dropping it a
   finish();
   await tick();
   assert.equal(auth.pendingLogins.size, 0);
+});
+
+// The defaults themselves, on mocked timers: 60 s for a code, then the code's expiresIn plus 60 s, in milliseconds (seat Medium).
+test('the default timeouts are 60 seconds for a code and expiresIn plus 60 seconds after it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { auth, app } = authWithHeldApp();
+  const noCode = auth.beginDeviceLogin(account()).catch((e) => e);
+  t.mock.timers.tick(59_999);
+  assert.equal(auth.pendingLogins.size, 1, 'still waiting just before 60 s');
+  t.mock.timers.tick(1);
+  assert.match((await noCode).message, /within 60 seconds/);
+  assert.equal(auth.pendingLogins.size, 0);
+  const withCode = auth.beginDeviceLogin(account());
+  app.requests[1].issue('CODE-DEFAULT');
+  assert.equal((await withCode).userCode, 'CODE-DEFAULT');
+  t.mock.timers.tick((900 + 60) * 1000 - 1);
+  assert.equal(auth.pendingLogins.size, 1, 'still pending just before expiresIn + 60 s');
+  t.mock.timers.tick(1);
+  assert.equal(auth.pendingLogins.size, 0);
+  app.requests[0].finish();
+  app.requests[1].finish();
+  await tick();
 });
