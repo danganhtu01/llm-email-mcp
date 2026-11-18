@@ -248,7 +248,9 @@ export class Ms365Auth {
           if (deviceCodeTimer !== null) {
             clearTimeout(deviceCodeTimer);
             deviceCodeTimer = null;
-            loginTimer = setTimeout(clear, this.loginTimeoutMs ?? (resp.expiresIn + 60) * 1000);
+            // A code without a usable expiresIn gets the 15 minutes Microsoft gives: a NaN delay would fire at once and drop the login.
+            const expires = Number.isFinite(resp.expiresIn) && resp.expiresIn > 0 ? resp.expiresIn : 900;
+            loginTimer = setTimeout(clear, this.loginTimeoutMs ?? (expires + 60) * 1000);
             loginTimer.unref();
           }
           resolveCode({

@@ -368,3 +368,19 @@ test('a late callback after the no-code timeout cannot supply or clear a newer l
   await tick();
 });
 
+test('a code without expiresIn keeps its pending login rather than dropping it at once', async () => {
+  const auth = new Ms365Auth('/nonexistent/ms365-token-cache.json', { deviceCodeTimeoutMs: 20 });
+  let finish;
+  auth.apps.set(`common:${CLIENT}`, {
+    acquireTokenByDeviceCode: ({ deviceCodeCallback }) => new Promise((resolve) => {
+      deviceCodeCallback({ userCode: 'CODE-NO-EXPIRY', verificationUri: 'https://example.invalid/devicelogin', message: 'placeholder' });
+      finish = () => resolve({});
+    }),
+  });
+  assert.equal((await auth.beginDeviceLogin(account())).userCode, 'CODE-NO-EXPIRY');
+  await wait(40);
+  assert.equal(auth.pendingLogins.size, 1, 'a NaN delay would have cleared it already');
+  finish();
+  await tick();
+  assert.equal(auth.pendingLogins.size, 0);
+});
