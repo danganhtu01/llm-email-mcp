@@ -264,7 +264,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'ms365_login',
       description:
-        'Begin Microsoft 365 single sign-on (SSO) for an OAuth2 account. Returns a short code and a URL — show them to the user so they can sign in and approve in a browser. After approval, the token is cached and IMAP tools work without a password.',
+        'Begin Microsoft 365 single sign-on (SSO) for an OAuth2 account. Returns a short code and a URL — show them to the user so they can sign in and approve in a browser. After approval, the token is cached and IMAP tools work without a password. If a sign-in is already waiting for this account (including Graph consent from ms365_login_graph), returns its code and URL instead of starting a new one; finish it or let it expire, then call again.',
       inputSchema: {
         type: 'object',
         required: ['account'],
