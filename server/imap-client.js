@@ -17,6 +17,10 @@ import {
 // Abort the connection if greeting + login don't complete within this window.
 const DEFAULT_LOGIN_TIMEOUT_MS = 20000;
 
+// The HTML form of a plain-text body: escaped, its line breaks kept by white-space:pre-wrap.
+const plainBodyHtml = (text) =>
+  `<div style="white-space:pre-wrap">${String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`;
+
 export class ImapManager {
   // accountsFilePath is optional and used only to make error/help messages
   // point at the right file (e.g. a per-user path set via IMAP_ACCOUNTS_FILE
@@ -754,7 +758,11 @@ export class ImapManager {
           const attribution = `On ${when}, ${who} wrote:`;
           mailOptions.text = `${body || ''}\n\n${attribution}\n${quotedText}`;
           if (html_body || parsed.html) {
-            mailOptions.html = `${html_body || ''}<br><br><blockquote>${parsed.html || (parsed.text || '').replace(/\n/g, '<br>')}</blockquote>`;
+            // A mail reader shows the HTML part when there is one, so the HTML part must carry the reply too. With no
+            // html_body, derive it from the plain body, escaped and pre-wrapped, so it reads as written; left empty, the
+            // HTML part was only the quote and the reply showed blank in Gmail (mail-assistant ML-041, R-5108).
+            const bodyHtml = html_body || (body ? plainBodyHtml(body) : '');
+            mailOptions.html = `${bodyHtml}<br><br><blockquote>${parsed.html || (parsed.text || '').replace(/\n/g, '<br>')}</blockquote>`;
           }
         }
 
