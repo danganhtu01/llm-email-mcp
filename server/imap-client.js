@@ -17,9 +17,12 @@ import {
 // Abort the connection if greeting + login don't complete within this window.
 const DEFAULT_LOGIN_TIMEOUT_MS = 20000;
 
-// The HTML form of a plain-text body: escaped, its line breaks kept by white-space:pre-wrap.
-const plainBodyHtml = (text) =>
-  `<div style="white-space:pre-wrap">${String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`;
+// Plain text as HTML: &, < and > escaped first, then each line break a <br>. One function for a reply's own body and for a
+// plain-text original quoted below it, so markup in either shows as text and is never live. Line breaks are <br>, not
+// white-space:pre-wrap, which Outlook's Word engine and some webmail sanitisers drop.
+const plainTextHtml = (text) =>
+  String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\r?\n/g, '<br>');
+const plainBodyHtml = (text) => `<div>${plainTextHtml(text)}</div>`;
 
 export class ImapManager {
   // accountsFilePath is optional and used only to make error/help messages
@@ -759,10 +762,11 @@ export class ImapManager {
           mailOptions.text = `${body || ''}\n\n${attribution}\n${quotedText}`;
           if (html_body || parsed.html) {
             // A mail reader shows the HTML part when there is one, so the HTML part must carry the reply too. With no
-            // html_body, derive it from the plain body, escaped and pre-wrapped, so it reads as written; left empty, the
-            // HTML part was only the quote and the reply showed blank in Gmail (mail-assistant ML-041, R-5108).
+            // html_body, derive it from the plain body, escaped, with <br> for its line breaks, so it reads as written; left
+            // empty, the HTML part was only the quote and the reply showed blank in Gmail (mail-assistant ML-041, R-5108).
+            // A plain-text original is escaped the same way, so its markup is not live in the reply.
             const bodyHtml = html_body || (body ? plainBodyHtml(body) : '');
-            mailOptions.html = `${bodyHtml}<br><br><blockquote>${parsed.html || (parsed.text || '').replace(/\n/g, '<br>')}</blockquote>`;
+            mailOptions.html = `${bodyHtml}<br><br><blockquote>${parsed.html || plainTextHtml(parsed.text || '')}</blockquote>`;
           }
         }
 
