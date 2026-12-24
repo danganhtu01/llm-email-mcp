@@ -147,7 +147,7 @@ export class ImapManager {
 
   async withClient(account, fn) {
     const auth = await this.buildAuth(account);
-    // Microsoft 365 goes over IPv6 for now, a different address each try (m365-ipv6.js).
+    // m365-ipv6.js can send Microsoft 365 over IPv6 only; switched off, this is one try by name.
     const client = await overIpv6(
       account.host,
       (route) => this._connectImap(account, auth, route),
@@ -870,7 +870,7 @@ export class ImapManager {
 
     const { raw, envelope, subject } = await this._composeMessage(account, opts);
 
-    // Microsoft 365 goes over IPv6 for now (m365-ipv6.js): the tries only verify a
+    // With the IPv6 route of m365-ipv6.js on (it is off), its tries only verify a
     // route, and the message is then sent once over the route that answered.
     const route = await overIpv6(
       this._smtpHost(account),
