@@ -13,7 +13,7 @@ standard IMAP server.
 | [`server/index.js`](server/index.js) | The MCP server: every tool, stdio and HTTP modes |
 | [`server/imap-client.js`](server/imap-client.js) | IMAP and SMTP access for each account |
 | [`server/ms365-auth.js`](server/ms365-auth.js) | Microsoft 365 device-code sign-in and its token cache |
-| [`server/m365-ipv6.js`](server/m365-ipv6.js) | Temporary: Microsoft 365 IMAP and SMTP over IPv6 only, taken on 2026-11-13 during Microsoft's Exchange Online outage EX1550543; also used by mail-assistant's archive fetch. Its `PIN` comes out once that is resolved and IPv4 works |
+| [`server/m365-ipv6.js`](server/m365-ipv6.js) | Switched off (`PIN` is false): the Microsoft 365 IMAP and SMTP route over IPv6 only, on from 2026-11-13 during Microsoft's Exchange Online outage EX1550543, since resolved; also used by mail-assistant's archive fetch |
 | [`server/vault.js`](server/vault.js) | The OS keychain credential store |
 | [`server/test-live.mjs`](server/test-live.mjs), [`server/test-newtools.mjs`](server/test-newtools.mjs), [`server/test-vault.mjs`](server/test-vault.mjs), [`server/test-writetools.mjs`](server/test-writetools.mjs) | Tests |
 | [`server/m365-ipv6.test.mjs`](server/m365-ipv6.test.mjs) | Tests of the IPv6 pin, no network: `cd server && node --test m365-ipv6.test.mjs` |

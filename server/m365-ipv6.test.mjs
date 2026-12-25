@@ -11,8 +11,21 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import tls from 'node:tls';
 import nodemailer from 'nodemailer';
-import { overIpv6, imapRetryable, smtpRetryable, PIN } from './m365-ipv6.js';
+import { overIpv6, imapRetryable, smtpRetryable, PIN, setPin } from './m365-ipv6.js';
 import { ImapManager } from './imap-client.js';
+
+// The pin is off as shipped. Read that first, then switch it on: most tests below are of the route as
+// it works when on, and the two "pin off" tests switch it off for themselves.
+const SHIPPED = PIN;
+setPin(true);
+const withPinOff = async (fn) => {
+  setPin(false);
+  try {
+    return await fn();
+  } finally {
+    setPin(true);
+  }
+};
 
 const DOC = ['2001:db8::1', '2001:db8::2', '2001:db8::3', '2001:db8::4'];
 const resolve6 = async () => DOC;
@@ -26,7 +39,30 @@ before(async () => {
   await new Promise((r) => s.close(r));
 });
 
-test('the pin is on', () => assert.equal(PIN, true));
+test('the pin is off as shipped', () => assert.equal(SHIPPED, false));
+
+test('with the pin off, a Microsoft 365 host goes by its name, once, and is never resolved', () =>
+  withPinOff(async () => {
+    let asked = 0;
+    const routes = [];
+    const err = await overIpv6(
+      'outlook.office365.com',
+      async (r) => {
+        routes.push(r);
+        throw timeout();
+      },
+      {
+        retryable: imapRetryable,
+        resolve6: async () => {
+          asked += 1;
+          return DOC;
+        },
+      }
+    ).catch((e) => e);
+    assert.deepEqual(routes, [{ host: 'outlook.office365.com' }]);
+    assert.equal(asked, 0);
+    assert.equal(err.tries, undefined);
+  }));
 
 test('three tries, each on a different IPv6 address, then the last error with its count', async () => {
   const routes = [];
@@ -193,3 +229,19 @@ test('SMTP: a refused authentication sends nothing and is not tried again', asyn
   assert.equal(f.sends.length, 0);
   assert.equal(err.code, 'EAUTH');
 });
+
+test('with the pin off, SMTP makes one transport, by name, and sends once', () =>
+  withPinOff(async () => {
+    const f = fakeTransports([]);
+    let out;
+    try {
+      out = await manager().sendEmail('Test M365', MAIL);
+    } finally {
+      f.restore();
+    }
+    assert.equal(out.ok, true);
+    assert.equal(f.made.length, 1, 'no verify probe');
+    assert.equal(f.sends.length, 1);
+    assert.equal(f.sends[0].options.host, 'smtp.office365.com');
+    assert.equal(f.sends[0].options.servername, undefined);
+  }));

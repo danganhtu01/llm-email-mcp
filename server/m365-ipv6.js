@@ -1,22 +1,26 @@
 // m365-ipv6.js — reach Microsoft 365 over IPv6 while a host's IPv4 path to Exchange Online is dead.
 //
-// Temporary. On OVH, 2026-11-13, every IPv4 connect to Exchange Online's front ends timed out past
-// OVH's edge while IPv6 answered (ovh's peer record 600f4a54), and Node's address walk ends on IPv4
-// when IPv6 is slow, so connects hung to their timeout. chief-assistant decided the pin (CA-A-0493,
-// R-3862). The cause turned out to be Microsoft's worldwide Exchange Online outage, incident
-// EX1550543 (chief-assistant 0b653481, R-3863). The pin stays until Microsoft reports it resolved
-// and a fetch passes on IPv4, then comes out: set PIN to false.
+// OFF. It was on from 2026-11-13: on OVH every IPv4 connect to Exchange Online's front ends timed out
+// past OVH's edge while IPv6 answered (ovh's peer record 600f4a54), and Node's address walk ends on
+// IPv4 when IPv6 is slow, so connects hung to their timeout (CA-A-0493, R-3862). The cause was
+// Microsoft's worldwide Exchange Online outage, incident EX1550543 (R-3863), since resolved. With
+// PIN false, every host is reached by its name, once, as before the pin. The route stays here,
+// switched off, in case it is needed again: set PIN to true.
 //
 // Used by: imap-client.js (IMAP in withClient, SMTP's route in sendEmail) and mail-assistant's
 // bin/lib/fetch.mjs (the mail archive's fetch).
 //
-// Each try takes a different IPv6 address of the host, capped at TIMEOUT_MS to connect. A try that
-// never reached the server is tried again; a server's answer, a refused login among them, is final,
-// so one bad credential is never sent three times. A machine with no IPv6 at all (this module also
-// runs on Windows) goes by the name as before.
+// While on, each try takes a different IPv6 address of the host, capped at TIMEOUT_MS to connect. A
+// try that never reached the server is tried again; a server's answer, a refused login among them, is
+// final, so one bad credential is never sent three times. A machine with no IPv6 at all (this module
+// also runs on Windows) goes by the name.
 import dns from 'node:dns/promises';
 
-export const PIN = true;
+export let PIN = false;
+// The tests of the pinned route switch it on; nothing else calls this.
+export const setPin = (on) => {
+  PIN = on;
+};
 export const TRIES = 3;
 export const TIMEOUT_MS = 20000;
 
